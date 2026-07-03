@@ -1,0 +1,89 @@
+name: Deploy VAssure Server
+
+on:
+  push:
+    branches:
+      - dev
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install OpenVPN
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y openvpn openvpn-systemd-resolved
+
+      - name: Write VPN config
+        run: |
+          echo "${{ secrets.OPENVPN_CONFIG_B64 }}" | base64 -d > vpn.ovpn
+          echo "${{ secrets.OPENVPN_USERNAME }}" > vpn-creds.txt
+          echo "${{ secrets.OPENVPN_PASSWORD }}" >> vpn-creds.txt
+          echo "auth-user-pass vpn-creds.txt" >> vpn.ovpn
+
+      - name: Connect to VPN
+        run: |
+          sudo openvpn --config vpn.ovpn --daemon --log /tmp/vpn.log
+          sleep 15
+          ip addr show tun0
+
+      - name: Build Docker image
+        run: docker build -t vassure ./Server
+
+      - name: Save image to archive
+        run: docker save vassure | gzip > /tmp/vassure.tar.gz
+
+      - name: Write SSH key
+        run: |
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > /tmp/deploy_key.pem
+          chmod 600 /tmp/deploy_key.pem
+
+      - name: Copy image to server
+        run: |
+          scp -i /tmp/deploy_key.pem \
+              -o StrictHostKeyChecking=no \
+              /tmp/vassure.tar.gz \
+              ${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }}:/tmp/vassure.tar.gz
+
+      - name: Deploy on server
+        run: |
+          ssh -i /tmp/deploy_key.pem \
+              -o StrictHostKeyChecking=no \
+              ${{ secrets.SERVER_USER }}@${{ secrets.SERVER_HOST }} << 'EOF'
+            export XDG_RUNTIME_DIR=/run/user/$(id -u)
+            export DOCKER_HOST=unix:///run/user/$(id -u)/docker.sock
+
+            docker load < /tmp/vassure.tar.gz
+
+            docker stop vassure 2>/dev/null || true
+            docker rm   vassure 2>/dev/null || true
+
+            docker run -d \
+              --name vassure \
+              --restart unless-stopped \
+              -p 8000:8000 \
+              -v vassure-outputs:/app/outputs \
+              -v vassure-data:/app/data \
+              -e APP_ENV=production \
+              -e DEBUG=false \
+              -e LOG_LEVEL=INFO \
+              -e LOCAL_LLM_API_BASE_URL="${{ secrets.LOCAL_LLM_API_BASE_URL }}" \
+              -e LOCAL_LLM_API_KEY="${{ secrets.LOCAL_LLM_API_KEY }}" \
+              -e S3_API_BASE_URL="${{ secrets.S3_API_BASE_URL }}" \
+              vassure
+
+            rm /tmp/vassure.tar.gz
+            docker image prune -f
+          EOF
+
+      - name: Cleanup local key
+        if: always()
+        run: rm -f /tmp/deploy_key.pem /tmp/vassure.tar.gz vpn.ovpn vpn-creds.txt
+
+      - name: Disconnect VPN
+        if: always()
+        run: sudo pkill openvpn || true
