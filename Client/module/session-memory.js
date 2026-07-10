@@ -141,28 +141,55 @@
       return String(num);
     },
 
-    /** Assembles `prefix_number`. */
-    buildWithPrefix(prefix, number) {
-      return `${prefix}${DYNAMIC_VALUE_SEPARATOR}${number}`;
+    /**
+     * Generates a cryptographically random string of a given length and character type.
+     * @param {number} length  - Number of characters (1 – 50000).
+     * @param {'alphanumeric'|'numeric'|'alphabetic'} type - Character set to draw from.
+     * @returns {string}
+     */
+    generateRandom(length, type) {
+      const CHARSETS = {
+        alphanumeric: 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789',
+        alphabetic:   'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz',
+        numeric:      '0123456789',
+      };
+      const MAX_LENGTH = 50000;
+      const safeLength = Math.min(Math.max(1, length), MAX_LENGTH);
+      const charset = CHARSETS[type] || CHARSETS.alphanumeric;
+      const arr = new Uint8Array(safeLength);
+      crypto.getRandomValues(arr);
+      return Array.from(arr, (byte) => charset[byte % charset.length]).join('');
     },
 
-    /** Assembles `number_suffix`. */
-    buildWithSuffix(suffix, number) {
-      return `${number}${DYNAMIC_VALUE_SEPARATOR}${suffix}`;
+    /** Assembles `prefix_value`. */
+    buildWithPrefix(prefix, value) {
+      return `${prefix}${DYNAMIC_VALUE_SEPARATOR}${value}`;
+    },
+
+    /** Assembles `value_suffix`. */
+    buildWithSuffix(suffix, value) {
+      return `${value}${DYNAMIC_VALUE_SEPARATOR}${suffix}`;
     },
 
     /**
      * Generates a complete dynamic value in the requested mode.
      * @param {'prefix'|'suffix'} mode
      * @param {string} affixValue - The prefix or suffix string supplied by the user.
-     * @returns {{ number: string, finalValue: string }}
+     * @param {number} length     - Desired length of the random portion.
+     * @param {'alphanumeric'|'numeric'|'alphabetic'} stringType - Character set.
+     * @returns {{ rawValue: string, finalValue: string }}
      */
-    generate(mode, affixValue) {
-      const number = this.generate8Digit();
-      const finalValue = mode === 'prefix'
-        ? this.buildWithPrefix(affixValue, number)
-        : this.buildWithSuffix(affixValue, number);
-      return { number, finalValue };
+    generate(mode, affixValue, length = 8, stringType = 'numeric') {
+      const rawValue = this.generateRandom(length, stringType);
+      let finalValue;
+      if (affixValue) {
+        finalValue = mode === 'prefix'
+          ? this.buildWithPrefix(affixValue, rawValue)
+          : this.buildWithSuffix(affixValue, rawValue);
+      } else {
+        finalValue = rawValue;
+      }
+      return { rawValue, finalValue };
     },
   };
 

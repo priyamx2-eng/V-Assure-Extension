@@ -26,21 +26,21 @@ pattern_matcher = (
 )
 
 ELEMENT_TYPE_NAMES = {
-    "button": "button",
-    "link": "link",
-    "tab": "tab",
-    "menu-item": "menu item",
-    "dropdown-option": "dropdown option",
-    "checkbox": "checkbox",
-    "radio": "radio button",
-    "select": "dropdown",
-    "input": "input field",
-    "textarea": "text area",
-    "toggle": "toggle",
-    "file-upload": "file upload",
-    "image": "image",
-    "label": "label",
-    "icon": "icon",
+    "button": "Button",
+    "link": "Link",
+    "tab": "Tab",
+    "menu-item": "Menu Item",
+    "dropdown-option": "Option",
+    "checkbox": "Checkbox",
+    "radio": "Radio Button",
+    "select": "Dropdown",
+    "input": "Input",
+    "textarea": "TextArea",
+    "toggle": "Toggle",
+    "file-upload": "File Upload",
+    "image": "Image",
+    "label": "Label",
+    "icon": "Icon",
 }
 
 FORBIDDEN_WORDS = config.get(
@@ -207,49 +207,78 @@ async def safe_acompletion(
 def sanitize_output(
     text: str,
 ) -> str:
+    """Clean LLM output to a plain, professional test step sentence.
+
+    Removes:
+    - Markdown comment lines (# ...)
+    - Markdown code fences (``` ...)
+    - Bold/italic markers (**, __)
+    - Step number prefixes (1., Step 1:)
+    - Leading/trailing quotes
+    - Curly-quote characters
+    - Extra whitespace
+    """
 
     if not text:
         return ""
 
-    text = text.strip()
+    # Strip each line individually: remove markdown comment lines and
+    # code-fence lines entirely, then reassemble.
+    clean_lines = []
+    for line in text.split("\n"):
+        stripped = line.strip()
+        # Drop lines that are pure markdown artifacts
+        if stripped.startswith("#"):
+            continue
+        if stripped.startswith("```"):
+            continue
+        if not stripped:
+            continue
+        clean_lines.append(stripped)
 
+    text = " ".join(clean_lines) if clean_lines else ""
+
+    if not text:
+        return ""
+
+    # Remove bold/italic markdown markers
+    text = re.sub(r"\*{1,2}", "", text)
+    text = re.sub(r"_{1,2}", " ", text)
+
+    # Remove step-number prefixes
     text = re.sub(
         r"^step\s*\d*[\.:\)]?\s*",
         "",
         text,
         flags=re.IGNORECASE,
     )
-
     text = re.sub(
         r"^[\d]+[\.:\)]\s*",
         "",
         text,
     )
 
+    # Strip surrounding quotes
     text = text.strip("\"'")
 
+    # Normalise curly quotes
     text = re.sub(
         r"'([^']+)'",
         r"'\1'",
         text,
     )
 
-    text = " ".join(
-        text.split()
-    )
+    # Collapse internal whitespace
+    text = " ".join(text.split())
 
+    # Ensure the sentence ends with exactly one period
     text = text.rstrip(".")
-
-    if not text.endswith(
-        ("?", "!")
-    ):
+    if text and not text.endswith(("?", "!")):
         text += "."
 
+    # Capitalise first character
     if text:
-        text = (
-            text[0].upper()
-            + text[1:]
-        )
+        text = text[0].upper() + text[1:]
 
     return text
 
@@ -264,71 +293,46 @@ def validate_output(
     label: str,
     value: str = "",
 ) -> Tuple[bool, float, str]:
+    """Validate a generated step sentence against quality rules.
 
-    validation_config = (
-        get_validation_config()
-    )
+    Returns (is_valid, confidence_score, reason_string).
+    """
 
-    min_word_count = (
-        validation_config.get(
-            "min_word_count",
-            2,
-        )
-    )
+    validation_config = get_validation_config()
 
-    max_word_count = (
-        validation_config.get(
-            "max_word_count",
-            40,
-        )
-    )
-
-    min_threshold = (
-        validation_config.get(
-            "min_confidence_threshold",
-            0.55,
-        )
-    )
+    min_word_count = validation_config.get("min_word_count", 2)
+    max_word_count = validation_config.get("max_word_count", 60)  # raised: T12 is 2 lines
+    min_threshold = validation_config.get("min_confidence_threshold", 0.55)
 
     if not text:
-        return (
-            False,
-            0.0,
-            "Empty output",
-        )
+        return (False, 0.0, "Empty output")
 
     text_lower = text.lower()
-
     score = 0.5
-
     reasons = []
 
+    # ── Action-verb check ──────────────────────────────────────────────────
     valid_start = False
+    expected_verbs = ACTION_VERBS.get(action.lower(), [])
 
-    expected_verbs = (
-        ACTION_VERBS.get(
-            action.lower(),
-            [],
-        )
-    )
-
+    # select can also start with "Enter" (searchable dropdown path)
     if action.lower() == "select":
         expected_verbs = expected_verbs + ACTION_VERBS.get("enter", [])
 
-    for verb in expected_verbs:
+    # memory and generation actions have their own verb lists
+    if action.lower() in ("memory_store", "memory_fetch"):
+        expected_verbs = ACTION_VERBS.get(action.lower(), ["Fetch", "Store", "Create"])
 
+    for verb in expected_verbs:
         if text.startswith(verb):
             valid_start = True
             score += 0.20
             break
 
     if not valid_start:
-        return (
-            False,
-            0.0,
-            "Invalid action verb",
-        )
+        return (False, 0.0, "Invalid action verb")
 
+    # ── Forbidden words ────────────────────────────────────────────────────
     for forbidden in FORBIDDEN_WORDS:
         term = forbidden.strip().lower()
         if not term:
@@ -336,78 +340,42 @@ def validate_output(
         if term.isalnum():
             pattern = rf"\b{re.escape(term)}\b"
             if re.search(pattern, text_lower):
-                return (
-                    False,
-                    0.0,
-                    f"Forbidden word: {forbidden}",
-                )
+                return (False, 0.0, f"Forbidden word: {forbidden}")
         else:
             if term in text_lower:
-                return (
-                    False,
-                    0.0,
-                    f"Forbidden word: {forbidden}",
-                )
+                return (False, 0.0, f"Forbidden word: {forbidden}")
 
+    # ── Label match ────────────────────────────────────────────────────────
     label_lower = label.lower()
-
     if label_lower in text_lower:
         score += 0.20
-        reasons.append(
-            "Label matched"
-        )
+        reasons.append("Label matched")
 
+    # ── Value match (no longer requires << >> wrapper) ─────────────────────
     if value:
-
-        if (
-            value.lower()
-            in text_lower
-        ):
+        if value.lower() in text_lower:
             score += 0.20
-            reasons.append(
-                "Value matched"
-            )
+            reasons.append("Value matched")
+        # NOTE: the old rule that forced <<value>> wrapping for enter actions
+        # has been removed.  The new standard templates use single-quoted
+        # values: Enter '132324' in the Title Input Field.
 
-        if action.lower() in ("enter", "input", "type"):
-            has_wrapped = (
-                f"<<{value.lower()}>>" in text_lower
-                or f"<< {value.lower()} >>" in text_lower
-            )
-            if not has_wrapped:
-                return (
-                    False,
-                    0.0,
-                    f"Missing <<value>> wrapper for enter action (value={value!r})",
-                )
-
-    word_count = len(
-        text.split()
-    )
-
-    if (
-        min_word_count
-        <= word_count
-        <= max_word_count
-    ):
+    # ── Word count ────────────────────────────────────────────────────────
+    word_count = len(text.split())
+    if min_word_count <= word_count <= max_word_count:
         score += 0.10
-
     else:
         score -= 0.10
 
     if text.endswith("."):
         score += 0.05
 
-    score = max(
-        0.0,
-        min(1.0, score),
-    )
+    score = max(0.0, min(1.0, score))
 
     return (
         score >= min_threshold,
         score,
-        " | ".join(reasons)
-        if reasons
-        else "Valid",
+        " | ".join(reasons) if reasons else "Valid",
     )
 
 
@@ -592,130 +560,84 @@ OUTPUT (one sentence only, no prefix, no explanation):""".strip()
 def try_template_generation(
     entry: KBEntry,
 ) -> Optional[str]:
+    """Attempt to build the output from a deterministic template, bypassing the LLM.
+
+    Returns the formatted string if a template matched, or None to fall through
+    to full LLM generation.
+    """
 
     inp = entry.input
-
-    action = (
-        inp.action.lower()
-    )
-
-    label = inp.label
-
+    action = inp.action.lower()
+    label = inp.label or ""
     value = inp.value or ""
-
-    selected = (
-        inp.selectedText or ""
-    )
+    selected = inp.selectedText or ""
 
     try:
 
-        # ─────────────────────────────────────────────
-        # Navigation
-        # ─────────────────────────────────────────────
+        # ── T14: Navigate Back ──────────────────────────────────────────────
+        if action in ("navigate", "navigate_back") and label.lower() in ("navigate back", "back"):
+            return "Navigate Back."
 
-        if (
-            action == "click"
-            and ">" in label
-        ):
+        # ── T16: Reload Page ────────────────────────────────────────────────
+        if action in ("navigate", "reload") and label.lower() in ("reload page", "reload", "refresh"):
+            return "Reload Page."
 
-            template = (
-                get_dynamic_template(
-                    action="click",
-                    template_key="navigate_to",
-                )
-            )
+        # ── T8: Screenshot ──────────────────────────────────────────────────
+        if action == "screenshot":
+            return "Capture Page Screenshot."
 
+        # ── T2: Memory Fetch ────────────────────────────────────────────────
+        if action == "memory_fetch":
+            key = label
+            return f"Fetch the '{key}' value from the memory."
+
+        # ── T1: Memory Store (from UI / page) ───────────────────────────────
+        if action == "memory_store":
+            # The KB entry's output already contains the correct sentence from
+            # the client-side StepFactory — use it verbatim.
+            if entry.output:
+                return entry.output
+            # Fallback: generic store sentence
+            return f"Store the <<{value or 'value'}>> in the memory with the key <<{label}>>."
+
+        # ── T7: Validation / Verify ─────────────────────────────────────────
+        if action in ("validation", "customevalidation", "elementpresence"):
+            if entry.output:
+                return entry.output
+            return f"Verify that the '{label}' is displayed."
+
+        # ── Navigation with  '>' (breadcrumb) ───────────────────────────────
+        if action == "click" and ">" in label:
+            template = get_dynamic_template(action="click", template_key="navigate_to")
             if template:
+                return template.format(label=label)
 
-                return template.format(
-                    label=label,
-                )
+        # ── T4: Enter / Input ───────────────────────────────────────────────
+        if action in ("enter", "input", "type") and value:
+            field_type = "TextArea" if getattr(inp, "tag", "") == "textarea" else "Input"
+            return f"Enter '{value}' in the {label} {field_type} Field."
 
-        # ─────────────────────────────────────────────
-        # Input Fields
-        # ─────────────────────────────────────────────
-
-        if (
-            action
-            in ["enter", "input", "type"]
-            and value
-        ):
-
-            template = (
-                get_dynamic_template(
-                    action="enter",
-                    template_key="input_with_value",
-                )
-            )
-
-            if template:
-
-                return template.format(
-                    value=value,
-                    label=label,
-                )
-
-        # ─────────────────────────────────────────────
-        # Dropdown Select
-        # ─────────────────────────────────────────────
-
-        if (
-            action == "select"
-            and selected
-        ):
-            template = None
+        # ── T9: Dropdown Select ──────────────────────────────────────────────
+        if action == "select" and selected:
+            parent = getattr(inp, "dropdownLabel", None) or label
             if getattr(inp, "hasInput", False):
-                template = get_dynamic_template(
-                    action="select",
-                    template_key="dropdown_search_select",
-                )
-                if template:
-                    return template.format(
-                        value=selected,
-                        label=(
-                            inp.dropdownLabel
-                            or label
-                        ),
-                    )
+                return f"Enter '{selected}' and select '{selected}' from the {parent} Dropdown field."
+            return f"Select '{selected}' from the {parent} Dropdown field."
 
-            if not template:
-                template = get_dynamic_template(
-                    action="select",
-                    template_key="dropdown_select",
-                )
-                if template:
-                    return template.format(
-                        option=selected,
-                        label=(
-                            inp.dropdownLabel
-                            or label
-                        ),
-                    )
-
-        # ─────────────────────────────────────────────
-        # Click Actions
-        # ─────────────────────────────────────────────
-
+        # ── T5: Click ────────────────────────────────────────────────────────
         if action == "click":
-
-            template = (
-                get_dynamic_template(
-                    action="click",
-                    template_key="button_click",
-                )
-            )
-
+            el_type = ELEMENT_TYPE_NAMES.get(getattr(inp, "elementType", ""), "")
+            dropdown_parent = getattr(inp, "dropdownLabel", None)
+            if dropdown_parent:
+                return f"Click on {label} {el_type} under {dropdown_parent}.".replace("  ", " ")
+            if el_type:
+                return f"Click {label} {el_type}."
+            template = get_dynamic_template(action="click", template_key="button_click")
             if template:
-
-                return template.format(
-                    label=label,
-                )
+                return template.format(label=label)
 
     except Exception:
-
-        logger.exception(
-            "Dynamic template generation failed"
-        )
+        logger.exception("Dynamic template generation failed")
 
     return None
 
@@ -742,7 +664,11 @@ async def generate_single_step(
 
     previous_steps = previous_steps or []
     inp = entry.input
+    action_lower = inp.action.lower()
 
+    # ── Deterministic fast-paths (no LLM needed) ───────────────────────────
+
+    # Context-based fast paths (navbar / tab collection menu)
     _CONTEXT_FORMATS = {
         "navbar":              "Click on {label} from navbar.",
         "tab_collection_menu": "Click on {label} from tab collection menu.",
@@ -753,24 +679,72 @@ async def generate_single_step(
         fast_output = sanitize_output(_raw_output)
         logger.info(
             "[FAST-PATH] context=%r | label=%r | output=%r",
-            _ctx,
-            inp.label,
-            fast_output,
+            _ctx, inp.label, fast_output,
         )
         return StepResult(
-            step=1,
-            name=entry.name,
-            original_output=entry.output,
-            enhanced_output=fast_output,
-            action=inp.action,
-            label=inp.label,
-            value=inp.value,
-            userStep=inp.userStep,
-            rag_context_used=[],
-            confidence=1.0,
+            step=1, name=entry.name, original_output=entry.output,
+            enhanced_output=fast_output, action=inp.action,
+            label=inp.label, value=inp.value, userStep=inp.userStep,
+            rag_context_used=[], confidence=1.0,
             validation_reason=f"{_ctx}_fast_path",
         )
 
+    # Action-based fast paths — these actions ALWAYS use a fixed template;
+    # sending them to the LLM would only risk hallucination or reformatting.
+    _ACTION_FAST_PATHS = {
+        "screenshot":       "Capture Page Screenshot.",
+        "navigate_back":    "Navigate Back.",
+        "reload":           "Reload Page.",
+        "reload_page":      "Reload Page.",
+    }
+    if action_lower in _ACTION_FAST_PATHS:
+        fast_output = _ACTION_FAST_PATHS[action_lower]
+        logger.info("[FAST-PATH] action=%r | output=%r", action_lower, fast_output)
+        return StepResult(
+            step=1, name=entry.name, original_output=entry.output,
+            enhanced_output=fast_output, action=inp.action,
+            label=inp.label, value=inp.value, userStep=inp.userStep,
+            rag_context_used=[], confidence=1.0,
+            validation_reason=f"{action_lower}_fast_path",
+        )
+
+    # Memory fetch: always deterministic from the key name
+    if action_lower == "memory_fetch":
+        fast_output = sanitize_output(f"Fetch the '{inp.label}' value from the memory.")
+        logger.info("[FAST-PATH] memory_fetch | label=%r | output=%r", inp.label, fast_output)
+        return StepResult(
+            step=1, name=entry.name, original_output=entry.output,
+            enhanced_output=fast_output, action=inp.action,
+            label=inp.label, value=inp.value, userStep=inp.userStep,
+            rag_context_used=[], confidence=1.0,
+            validation_reason="memory_fetch_fast_path",
+        )
+
+    # Memory store: the client already produced the correct sentence — trust it
+    if action_lower == "memory_store" and entry.output:
+        fast_output = sanitize_output(entry.output)
+        logger.info("[FAST-PATH] memory_store | label=%r | output=%r", inp.label, fast_output)
+        return StepResult(
+            step=1, name=entry.name, original_output=entry.output,
+            enhanced_output=fast_output, action=inp.action,
+            label=inp.label, value=inp.value, userStep=inp.userStep,
+            rag_context_used=[], confidence=1.0,
+            validation_reason="memory_store_fast_path",
+        )
+
+    # Validation/verify steps: trust the client-produced sentence verbatim
+    if action_lower in ("validation", "customevalidation", "elementpresence") and entry.output:
+        fast_output = sanitize_output(entry.output)
+        logger.info("[FAST-PATH] validation | label=%r | output=%r", inp.label, fast_output)
+        return StepResult(
+            step=1, name=entry.name, original_output=entry.output,
+            enhanced_output=fast_output, action=inp.action,
+            label=inp.label, value=inp.value, userStep=inp.userStep,
+            rag_context_used=[], confidence=1.0,
+            validation_reason="validation_fast_path",
+        )
+
+    # ── Template generation (deterministic, no LLM) ────────────────────────
     template_result = try_template_generation(entry)
 
     if template_result:

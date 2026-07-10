@@ -14,18 +14,37 @@
 
   class RuntimeMessageHandler {
     /**
-     * @param {import('./07-recording-state.js').RecordingState} state
-     * @param {import('./08-toast-notifier.js').ToastNotifier} toast
-     * @param {import('./10-control-panel.js').ControlPanel} panel
+     * @param {import('./recording-state.js').RecordingState} state
+     * @param {import('./toast-notifier.js').ToastNotifier} toast
+     * @param {import('./control-panel.js').ControlPanel} panel
      */
     constructor(state, toast, panel) {
       this.state = state;
       this.toast = toast;
       this.panel = panel;
       this._handlers = {
-        START: () => this._setRecording(true),
-        STOP: () => this._setRecording(false),
-        RESTART: () => this._restart(),
+        START: () => {
+          this.panel.isPaused = false;
+          return this._setRecording(true);
+        },
+        STOP: () => {
+          this.panel.isPaused = false;
+          return this._setRecording(false);
+        },
+        PAUSE: () => {
+          this.panel.isPaused = true;
+          return this._setRecording(false);
+        },
+        PLAY: () => {
+          this.panel.isPaused = false;
+          return this._setRecording(true);
+        },
+        SCREENSHOT: () => this._takeScreenshot(),
+        RESTART: () => {
+          this.panel.isPaused = false;
+          return this._restart();
+        },
+        CLEAR_STEPS: () => this._clearSteps(),
         GET_STATE: () => this._getState(),
         GET_KB: () => this._getKnowledgeBase(),
         MEMORY_STORE: (msg) => this._memoryStore(msg),
@@ -61,10 +80,26 @@
 
     async _restart() {
       this.state.isRecording = false;
-      await this.state.clear();
-      await SessionMemory.clear(); // Wipe all generated variable→value pairs.
+      await this.state.fullReset();     // Clears steps, counter, random seeds.
+      await SessionMemory.clear();      // Wipes all generated variable→value pairs.
       this.panel.updateVisibility();
       return { ok: true };
+    }
+
+    /**
+     * Clears only the recorded steps (and their counter).
+     * Leaves session memory / variables / seeds untouched.
+     * Called by the popup's "Clear Capture History" action.
+     */
+    async _clearSteps() {
+      await this.state.clearSteps();
+      return { ok: true };
+    }
+
+    async _takeScreenshot() {
+      const step = await this.state.addStep(StepFactory.buildScreenshotStep());
+      if (step) this.toast.show(step);
+      return { ok: true, step };
     }
 
     _getState() {
@@ -100,9 +135,15 @@
         throw new Error(`Variable '${varName}' not found in session memory.`);
       }
 
+      // Resolve the actual value BEFORE recording the step so the popup
+      // can write it to the clipboard only after the step is committed.
+      const value = SessionMemory.get(varName);
+
       const step = await this.state.addStep(StepFactory.buildMemoryFetchStep(varName));
       if (step) this.toast.show(step);
-      return { ok: true, step };
+      // Return the actual value so the caller can write it to the clipboard
+      // AFTER the step is already in the queue (ordering guarantee).
+      return { ok: true, step, value };
     }
   }
 

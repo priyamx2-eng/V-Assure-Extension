@@ -97,6 +97,28 @@
     elementPresence: 'element check',
   };
 
+  /**
+   * Properly-cased element type labels used specifically in KB output sentences
+   * to match the standardised step templates.
+   * (e.g. "Click Save Button", "Enter '...' in the Title Input Field.")
+   */
+  const ELEMENT_TYPE_KB_LABELS = {
+    button:            'Button',
+    link:              'Link',
+    tab:               'Tab',
+    'menu-item':       'Menu Item',
+    'dropdown-option': 'Option',
+    checkbox:          'Checkbox',
+    radio:             'Radio Button',
+    select:            'Dropdown',
+    input:             'Input',
+    textarea:          'TextArea',
+    toggle:            'Toggle',
+    'file-upload':     'File Upload',
+    image:             'Image',
+    label:             'Label',
+  };
+
   /** Labels resolved to these strings are treated as "not meaningful" and trigger fallback logic. */
   const GENERIC_LABEL_BLOCKLIST = ['input field', 'icon', 'svg', 'element'];
 
@@ -144,8 +166,9 @@
   const CONTEXT_MENU_ACTION_IDS = Object.freeze({
     VALIDATE:         'validate',
     VALIDATE_ELEMENT: 'validateElement',
-    DYNAMIC_PREFIX:   'dynamicPrefix',
-    DYNAMIC_SUFFIX:   'dynamicSuffix',
+    RANDOM_STRING:    'randomString',
+    RANDOM_NUMBER:    'randomNumber',
+    STORE_FROM_UI:    'storeFromUI',
     COPY_SELECTOR:    'copySelector',
   });
 
@@ -162,6 +185,7 @@
     CLICKABLE_SELECTOR,
     MAX_ANCESTOR_SEARCH_DEPTH,
     ELEMENT_TYPE_DISPLAY_NAMES,
+    ELEMENT_TYPE_KB_LABELS,
     GENERIC_LABEL_BLOCKLIST,
     DUPLICATE_STEP_WINDOW_MS,
     TOAST_DISPLAY_MS,

@@ -14,17 +14,22 @@
     constructor() {
       this.steps = [];
       this.isRecording = false;
+      this.isPaused = false;
       this.stepCounter = 0;
       this.userStep = null;
+      // Serial queue: ensures concurrent addStep calls are processed in the
+      // exact order they arrive, preventing async reordering races.
+      this._stepQueue = Promise.resolve();
     }
 
     /** Loads persisted state from chrome.storage.local. */
     async load() {
       return new Promise((resolve) => {
-        chrome.storage.local.get(['veevaSteps', 'veevaRecording', 'veevaCounter'], (result) => {
+        chrome.storage.local.get(['veevaSteps', 'veevaRecording', 'veevaPaused', 'veevaCounter'], (result) => {
           this.steps = result.veevaSteps || [];
           this.stepCounter = result.veevaCounter || 0;
           this.isRecording = result.veevaRecording || false;
+          this.isPaused = result.veevaPaused || false;
           resolve();
         });
       });
@@ -34,7 +39,7 @@
     async save() {
       return new Promise((resolve) => {
         chrome.storage.local.set(
-          { veevaSteps: this.steps, veevaRecording: this.isRecording, veevaCounter: this.stepCounter },
+          { veevaSteps: this.steps, veevaRecording: this.isRecording, veevaPaused: this.isPaused, veevaCounter: this.stepCounter },
           resolve
         );
       });
@@ -50,15 +55,20 @@
     }
 
     /**
-     * Adds a step to the recording, after de-duplicating against the
-     * immediately preceding step (same action/label/value within
-     * DUPLICATE_STEP_WINDOW_MS is treated as a repeat, not a new step —
-     * this happens when multiple DOM events fire for one logical action).
-     * Persists state and updates the badge on success.
+     * Enqueues a step addition onto the serial queue so that concurrent
+     * async callers are always processed in arrival order.
      *
-     * @returns {object|null} The added step, or `null` if it was `null`/a duplicate.
+     * @returns {Promise<object|null>} The added step, or `null` if it was `null`/a duplicate.
      */
-    async addStep(step) {
+    addStep(step) {
+      const result = this._stepQueue.then(() => this._doAddStep(step));
+      // The queue advances even if _doAddStep throws, so errors never stall it.
+      this._stepQueue = result.catch(() => {});
+      return result;
+    }
+
+    /** Internal: the actual (non-queued) step-addition logic. */
+    async _doAddStep(step) {
       if (!step) return null;
       if (this._isDuplicateOfLastStep(step)) return null;
 
@@ -85,13 +95,30 @@
       return sameInputValue && sameSelectedValue;
     }
 
-    /** Clears all recorded steps and resets the counter. */
-    async clear() {
+    /**
+     * Clears only the recorded steps and resets the step counter.
+     * Does NOT touch session memory, variables, or random seeds.
+     * Used by the "Clear Capture History" action in the popup.
+     */
+    async clearSteps() {
       this.steps = [];
       this.stepCounter = 0;
+      this._stepQueue = Promise.resolve(); // Drain any queued additions.
       await this.save();
-      // Also clear any persisted random seeds so that the next
-      // execution starts fresh (consistent with the Restart contract).
+      await this.updateBadge();
+    }
+
+    /**
+     * Full session reset: clears steps, counter, AND random seeds.
+     * Session memory (variables) is cleared separately by the caller
+     * (RuntimeMessageHandler._restart / popup restartBtn handler).
+     * Used by the "Restart" action only.
+     */
+    async fullReset() {
+      this.steps = [];
+      this.stepCounter = 0;
+      this._stepQueue = Promise.resolve();
+      await this.save();
       chrome.storage.local.remove(['veevaRandomSeeds']);
       await this.updateBadge();
     }

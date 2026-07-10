@@ -101,7 +101,7 @@
         'transition:border-color 0.15s;',
       ].join('');
       input.addEventListener('focus', () => { input.style.borderColor = '#0ea5e9'; });
-      input.addEventListener('blur',  () => { input.style.borderColor = '#253545'; });
+      input.addEventListener('blur', () => { input.style.borderColor = '#253545'; });
       // Stop keystrokes from reaching the page-level recording listeners.
       ['keydown', 'keyup', 'keypress', 'input'].forEach((evt) =>
         input.addEventListener(evt, (e) => e.stopPropagation())
@@ -193,7 +193,7 @@
         'transition:border-color 0.15s;',
       ].join('');
       textarea.addEventListener('focus', () => { textarea.style.borderColor = '#0ea5e9'; });
-      textarea.addEventListener('blur',  () => { textarea.style.borderColor = '#253545'; });
+      textarea.addEventListener('blur', () => { textarea.style.borderColor = '#253545'; });
       // Prevent the recorder from picking up keystrokes typed inside the modal.
       ['keydown', 'keyup', 'keypress', 'input'].forEach((evt) =>
         textarea.addEventListener(evt, (e) => e.stopPropagation())
@@ -241,56 +241,152 @@
   }
 
   /**
-   * Modal dialog for Feature 2 ("Dynamic Value with Prefix / Suffix").
+   * Modal dialog for "Generate Random String" and "Generate Random Number"
+   * context menu actions.
    *
-   * Generates a random 8-digit number combined with a user-supplied prefix
-   * OR suffix (never both), registers the result in SessionMemory so the
-   * recorder can later auto-replace typed occurrences with the variable
-   * reference, and provides a one-click Copy button.
+   * - 'string' mode: shows a type selector (alphanumeric / alphabetic / numeric)
+   * - 'number' mode: type is locked to 'numeric', selector is hidden
+   *
+   * Ordering guarantee: the clipboard is populated ONLY after state.addStep()
+   * resolves, so the memory_store step is always recorded before any
+   * subsequent paste/enter step.
    */
-  class DynamicValueModal extends ModalUI {
-    /** @param {import('./08-toast-notifier.js').ToastNotifier} toast */
-    constructor(toast) {
+  class RandomGeneratorModal extends ModalUI {
+    /**
+     * @param {import('./recording-state.js').RecordingState} state
+     * @param {import('./toast-notifier.js').ToastNotifier} toast
+     */
+    constructor(state, toast) {
       super();
+      this.state = state;
       this.toast = toast;
     }
 
     /**
-     * Opens the dynamic value generation dialog.
-     * @param {'prefix'|'suffix'} mode
+     * Opens the random value generation dialog.
+     * @param {'string'|'number'} mode - Determines which string types are available.
      */
     show(mode) {
-      const isPrefix = mode === 'prefix';
-      const affixLabel = isPrefix ? 'Prefix' : 'Suffix';
+      const isNumberMode = mode === 'number';
+      const title = isNumberMode ? 'Generate Random Number' : 'Generate Random String';
+      const iconColor = isNumberMode ? '#f59e0b' : '#6366f1';
 
       const container = document.createElement('div');
       container.style.cssText = 'display:flex;flex-direction:column;gap:14px;';
 
-      // Title bar
+      // ── Title bar ───────────────────────────────────────────────────────
       const titleBar = document.createElement('div');
       titleBar.style.cssText = [
         'font-size:14px;font-weight:700;color:#e2e8f0;',
         'border-bottom:1px solid #1e2d3e;padding-bottom:10px;',
         'display:flex;align-items:center;gap:8px;',
       ].join('');
-      titleBar.innerHTML = `<span style="color:#6366f1;font-size:16px;">&#x2295;</span> Dynamic Value with ${affixLabel}`;
+      titleBar.innerHTML =
+        `<span style="color:${iconColor};font-size:16px;">⊕</span> ${title}`;
 
-      // Affix input (Prefix or Suffix)
-      const affixField = this._makeInputField(`Enter ${affixLabel}`, isPrefix ? 'e.g. EMP' : 'e.g. QA');
+      // ── Length input ─────────────────────────────────────────────────────
+      const lengthField = this._makeInputField('Length (1 – 50000)', 'e.g. 8');
+      const lengthInput = lengthField.querySelector('input');
+      lengthInput.type = 'number';
+      lengthInput.min = '1';
+      lengthInput.max = '50000';
+      lengthInput.value = isNumberMode ? '8' : '12';
+
+      // ── String type selector (hidden in number mode) ─────────────────────
+      let typeSelect = null;
+      let typeWrapper = null;
+      if (!isNumberMode) {
+        typeWrapper = document.createElement('div');
+        typeWrapper.style.cssText = 'display:flex;flex-direction:column;gap:5px;';
+
+        const typeLbl = document.createElement('label');
+        typeLbl.textContent = 'String Type';
+        typeLbl.style.cssText =
+          'font-size:11px;color:#6b8094;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;';
+
+        typeSelect = document.createElement('select');
+        typeSelect.style.cssText = [
+          'background:#111e2e;border:1px solid #253545;color:#e2e8f0;',
+          'padding:8px 10px;border-radius:6px;font-size:12px;outline:none;',
+          'transition:border-color 0.15s;cursor:pointer;',
+        ].join('');
+        [
+          ['alphanumeric', 'Alphanumeric (A–Z, a–z, 0–9)'],
+          ['alphabetic', 'Alphabetic (A–Z, a–z)'],
+          ['numeric', 'Numeric (0–9)'],
+        ].forEach(([val, text]) => {
+          const opt = document.createElement('option');
+          opt.value = val;
+          opt.textContent = text;
+          typeSelect.appendChild(opt);
+        });
+        typeSelect.addEventListener('focus', () => { typeSelect.style.borderColor = '#0ea5e9'; });
+        typeSelect.addEventListener('blur', () => { typeSelect.style.borderColor = '#253545'; });
+        ['keydown', 'keyup', 'keypress', 'input'].forEach((evt) =>
+          typeSelect.addEventListener(evt, (e) => e.stopPropagation())
+        );
+
+        typeWrapper.appendChild(typeLbl);
+        typeWrapper.appendChild(typeSelect);
+      }
+
+      // ── Affix mode selector ──────────────────────────────────────────────
+      const affixModeWrapper = document.createElement('div');
+      affixModeWrapper.style.cssText = 'display:flex;flex-direction:column;gap:5px;';
+
+      const affixModeLbl = document.createElement('label');
+      affixModeLbl.textContent = 'Affix (optional)';
+      affixModeLbl.style.cssText =
+        'font-size:11px;color:#6b8094;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;';
+
+      const affixModeSelect = document.createElement('select');
+      affixModeSelect.style.cssText = typeSelect
+        ? typeSelect.style.cssText
+        : [
+          'background:#111e2e;border:1px solid #253545;color:#e2e8f0;',
+          'padding:8px 10px;border-radius:6px;font-size:12px;outline:none;',
+          'transition:border-color 0.15s;cursor:pointer;',
+        ].join('');
+      [
+        ['none', 'None'],
+        ['prefix', 'Prefix'],
+        ['suffix', 'Suffix'],
+      ].forEach(([val, text]) => {
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = text;
+        affixModeSelect.appendChild(opt);
+      });
+      affixModeSelect.addEventListener('focus', () => { affixModeSelect.style.borderColor = '#0ea5e9'; });
+      affixModeSelect.addEventListener('blur', () => { affixModeSelect.style.borderColor = '#253545'; });
+      ['keydown', 'keyup', 'keypress', 'input'].forEach((evt) =>
+        affixModeSelect.addEventListener(evt, (e) => e.stopPropagation())
+      );
+      affixModeWrapper.appendChild(affixModeLbl);
+      affixModeWrapper.appendChild(affixModeSelect);
+
+      // ── Affix value field (shown only when prefix/suffix is selected) ────
+      const affixField = this._makeInputField('Affix Value', 'e.g. QA_ or _test');
       const affixInput = affixField.querySelector('input');
+      affixField.style.display = 'none';
 
-      // Variable name input
-      const varField = this._makeInputField('Variable Name', 'e.g. employeeId');
+      affixModeSelect.addEventListener('change', () => {
+        affixField.style.display = affixModeSelect.value === 'none' ? 'none' : '';
+        if (affixModeSelect.value !== 'none') affixInput.focus();
+      });
+
+      // ── Variable name input ──────────────────────────────────────────────
+      const varField = this._makeInputField('Variable Name (key to store under)', 'e.g. randomUser');
       const varInput = varField.querySelector('input');
 
-      // Inline error message
+      // ── Inline error ─────────────────────────────────────────────────────
       const errorMsg = document.createElement('div');
       errorMsg.style.cssText = 'font-size:11px;color:#ef4444;display:none;min-height:16px;';
 
-      // Generate button
-      const generateBtn = this._makeButton('Generate', '#0ea5e9', '#0284c7', '#fff');
+      // ── Generate button ───────────────────────────────────────────────────
+      const generateBtn = this._makeButton('⚡ Generate', '#0ea5e9', '#0284c7', '#fff');
 
-      // Result area (rendered hidden; revealed after successful generation)
+      // ── Result area ───────────────────────────────────────────────────────
       const resultArea = document.createElement('div');
       resultArea.style.cssText = [
         'display:none;background:#111e2e;border:1px solid #1e2d3e;',
@@ -298,34 +394,47 @@
       ].join('');
 
       const resultCaption = document.createElement('div');
-      resultCaption.style.cssText = 'font-size:10px;color:#6b8094;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;';
+      resultCaption.style.cssText =
+        'font-size:10px;color:#6b8094;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;';
       resultCaption.textContent = 'Generated Value';
 
       const resultValue = document.createElement('div');
-      resultValue.style.cssText = 'font-size:15px;font-weight:700;color:#22d3ee;word-break:break-all;letter-spacing:0.02em;';
+      resultValue.style.cssText =
+        'font-size:13px;font-weight:700;color:#22d3ee;word-break:break-all;letter-spacing:0.02em;max-height:80px;overflow:auto;';
 
-      const copyBtn = this._makeButton('&#x29C9; Copy', '#253545', '#1e2d3e');
-      copyBtn.style.cssText += 'align-self:flex-start;font-size:11px;padding:6px 12px;';
+      const copyBtn = this._makeButton('⊙ Copy to Clipboard', '#253545', '#1e2d3e');
+      copyBtn.style.cssText += 'align-self:flex-start;font-size:11px;padding:6px 12px;opacity:0.4;pointer-events:none;';
 
       const varHint = document.createElement('div');
-      varHint.style.cssText = 'font-size:10px;color:#6b8094;border-top:1px solid #1a2535;padding-top:8px;';
+      varHint.style.cssText =
+        'font-size:10px;color:#6b8094;border-top:1px solid #1a2535;padding-top:8px;';
 
       resultArea.appendChild(resultCaption);
       resultArea.appendChild(resultValue);
       resultArea.appendChild(copyBtn);
       resultArea.appendChild(varHint);
 
-      // Generate button handler
+      // ── Generate handler ──────────────────────────────────────────────────
       generateBtn.addEventListener('mousedown', (e) => e.preventDefault());
       generateBtn.addEventListener('click', async () => {
-        const affixValue = affixInput.value.trim();
-        const varName   = varInput.value.trim();
+        const lengthVal = parseInt(lengthInput.value, 10);
+        const varName = varInput.value.trim();
+        const affixMode = affixModeSelect.value;
+        const affixValue = affixMode !== 'none' ? affixInput.value.trim() : '';
+        const stringType = isNumberMode ? 'numeric' : (typeSelect?.value || 'alphanumeric');
 
         errorMsg.style.display = 'none';
         errorMsg.textContent = '';
 
-        if (!affixValue) {
-          errorMsg.textContent = `${affixLabel} value is required.`;
+        // ── Validation ──────────────────────────────────────────────────────
+        if (!lengthVal || lengthVal < 1 || lengthVal > 50000) {
+          errorMsg.textContent = 'Length must be between 1 and 50,000.';
+          errorMsg.style.display = 'block';
+          lengthInput.focus();
+          return;
+        }
+        if (affixMode !== 'none' && !affixValue) {
+          errorMsg.textContent = `${affixMode === 'prefix' ? 'Prefix' : 'Suffix'} value is required when affix mode is selected.`;
           errorMsg.style.display = 'block';
           affixInput.focus();
           return;
@@ -343,38 +452,67 @@
           return;
         }
 
-        const { finalValue } = VR.DynamicValueGenerator.generate(mode, affixValue);
+        // ── Disable button immediately to prevent double-generate ──────────
+        generateBtn.disabled = true;
+        generateBtn.style.opacity = '0.5';
+        generateBtn.textContent = '⏳ Generating…';
 
+        // ── Generate value ─────────────────────────────────────────────────
+        const { finalValue } = VR.DynamicValueGenerator.generate(
+          affixMode, affixValue, lengthVal, stringType
+        );
+
+        // ── Register in session memory ────────────────────────────────────
         try {
           await VR.VariableService.register(varName, finalValue);
         } catch (err) {
           errorMsg.textContent = err.message;
           errorMsg.style.display = 'block';
+          generateBtn.disabled = false;
+          generateBtn.style.opacity = '1';
+          generateBtn.textContent = '⚡ Generate';
           return;
         }
 
-        resultValue.textContent = finalValue;
+        // ── Record step FIRST — clipboard is written only after this resolves
+        //    so the memory_store step is always committed before the user can
+        //    paste, preventing out-of-order step recording. ─────────────────
+        const step = StepFactory.buildDynamicValueStep(
+          varName, affixMode, affixValue, finalValue, lengthVal, stringType
+        );
+        const added = await this.state.addStep(step);
+        if (added) this.toast.show(added);
+
+        // ── Now safe to expose the value and enable Copy ───────────────────
+        const displayValue = finalValue.length > 120
+          ? finalValue.substring(0, 120) + `… (${finalValue.length} chars total)`
+          : finalValue;
+        resultValue.textContent = displayValue;
         varHint.textContent =
-          `Typing "${finalValue}" in any field will be stored as \${${varName}}`;
+          `Typing "${finalValue.length > 30 ? finalValue.substring(0, 30) + '…' : finalValue}" in any field will be stored as \${${varName}}`;
         resultArea.style.display = 'flex';
 
-        // Copy button wires to the just-generated value.
+        // Enable Copy button (step is already recorded)
+        copyBtn.style.opacity = '1';
+        copyBtn.style.pointerEvents = 'auto';
         copyBtn.onclick = () => {
           if (navigator.clipboard && navigator.clipboard.writeText) {
             navigator.clipboard.writeText(finalValue).then(() => {
-              copyBtn.innerHTML = '&#x2713; Copied!';
-              setTimeout(() => { copyBtn.innerHTML = '&#x29C9; Copy'; }, 2000);
+              copyBtn.innerHTML = '✓ Copied!';
+              setTimeout(() => { copyBtn.innerHTML = '⊙ Copy to Clipboard'; }, 2000);
             });
           }
         };
 
-        // Lock Generate so the user can't accidentally create a duplicate run.
-        generateBtn.disabled = true;
-        generateBtn.style.opacity = '0.5';
+        generateBtn.textContent = '✓ Generated';
         generateBtn.title = 'Value already generated. Close and reopen to create another.';
       });
 
+      // ── Assemble ──────────────────────────────────────────────────────────
       container.appendChild(titleBar);
+      container.appendChild(lengthField);
+      if (typeWrapper) container.appendChild(typeWrapper);
+      container.appendChild(affixModeWrapper);
       container.appendChild(affixField);
       container.appendChild(varField);
       container.appendChild(errorMsg);
@@ -382,11 +520,263 @@
       container.appendChild(resultArea);
 
       this.open(container);
-      setTimeout(() => affixInput.focus(), 50);
+      setTimeout(() => lengthInput.focus(), 50);
+    }
+  }
+
+  /**
+   * Modal dialog for "Store Value from UI" context menu action.
+   *
+   * Captures the current visible text/value of the right-clicked element,
+   * prompts for a variable name, then records the step:
+   *   `Fetch the <<sourceDescription>> value from the page by storing it with the key '<<varName>>'`
+   *
+   * The "use" step follows naturally: the user fetches the stored variable
+   * later using the Memory Fetch flow.
+   */
+  class StoreFromUIModal extends ModalUI {
+    /**
+     * @param {import('./recording-state.js').RecordingState} state
+     * @param {import('./toast-notifier.js').ToastNotifier} toast
+     */
+    constructor(state, toast) {
+      super();
+      this.state = state;
+      this.toast = toast;
+    }
+
+    /**
+     * Opens the Store-from-UI dialog for the given right-clicked element.
+     * @param {Element} el - The right-clicked target element.
+     */
+    show(el) {
+      // ── Resolve element value and source description ──────────────────────
+      const tag = (el.tagName || '').toLowerCase();
+      const isFormField = ['input', 'textarea', 'select'].includes(tag);
+
+      // Capture the actual value from the element
+      const capturedValue = isFormField
+        ? (el.value || el.innerText || el.textContent || '').trim()
+        : (el.innerText || el.textContent || '').trim().substring(0, 500);
+
+      // Source description: use the resolved label so it matches the template
+      // "Fetch the <<source>> value from the page by storing it with the key '<<key>>'"
+      const sourceDescription =
+        ElementInspector.resolveLabel(el) ||
+        el.getAttribute('aria-label') ||
+        el.getAttribute('title') ||
+        ElementInspector.findNearbyLabel(el) ||
+        el.getAttribute('placeholder') ||
+        (isFormField ? 'Field' : (el.innerText || el.textContent || 'Element').trim().substring(0, 60)) ||
+        'Element';
+
+      const container = document.createElement('div');
+      container.style.cssText = 'display:flex;flex-direction:column;gap:14px;';
+
+      // ── Title bar ─────────────────────────────────────────────────────────
+      const titleBar = document.createElement('div');
+      titleBar.style.cssText = [
+        'font-size:14px;font-weight:700;color:#e2e8f0;',
+        'border-bottom:1px solid #1e2d3e;padding-bottom:10px;',
+        'display:flex;align-items:center;gap:8px;',
+      ].join('');
+      titleBar.innerHTML = '<span style="color:#a78bfa;font-size:16px;">📥</span> Store Value from UI';
+
+      // ── Detected source and value hint ────────────────────────────────────
+      const sourceHint = document.createElement('div');
+      sourceHint.style.cssText = [
+        'font-size:11px;color:#6b8094;background:#111e2e;',
+        'border-radius:5px;padding:8px 10px;border-left:2px solid #a78bfa;',
+        'display:flex;flex-direction:column;gap:4px;',
+      ].join('');
+      const displayVal = capturedValue.length > 80
+        ? capturedValue.substring(0, 80) + '…'
+        : (capturedValue || '(empty)');
+      sourceHint.innerHTML =
+        `<span><strong style="color:#c4b5fd;">Source:</strong> ${TextUtils.clean(sourceDescription)}</span>` +
+        `<span><strong style="color:#c4b5fd;">Value captured:</strong> "${TextUtils.clean(displayVal)}"</span>`;
+
+      // ── Variable name input ───────────────────────────────────────────────
+      const varField = this._makeInputField('Variable Name (key to store under)', 'e.g. studyNumber');
+      const varInput = varField.querySelector('input');
+
+      // ── Inline error ──────────────────────────────────────────────────────
+      const errorMsg = document.createElement('div');
+      errorMsg.style.cssText = 'font-size:11px;color:#ef4444;display:none;min-height:16px;';
+
+      // ── Buttons ───────────────────────────────────────────────────────────
+      const btnRow = document.createElement('div');
+      btnRow.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;';
+
+      const cancelBtn = this._makeButton('Cancel', '#253545', '#1e2d3e');
+      cancelBtn.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.close();
+      });
+
+      const saveBtn = this._makeButton('Store', '#a78bfa', '#9061f9', '#fff');
+      saveBtn.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      saveBtn.addEventListener('click', async () => {
+        const varName = varInput.value.trim();
+        errorMsg.style.display = 'none';
+
+        if (!varName) {
+          errorMsg.textContent = 'Variable name is required.';
+          errorMsg.style.display = 'block';
+          varInput.focus();
+          return;
+        }
+        if (VR.VariableService.isDuplicate(varName)) {
+          errorMsg.textContent = 'Variable already exists. Please choose another variable name.';
+          errorMsg.style.display = 'block';
+          varInput.focus();
+          return;
+        }
+        if (!capturedValue) {
+          errorMsg.textContent = 'No value could be captured from the selected element.';
+          errorMsg.style.display = 'block';
+          return;
+        }
+
+        saveBtn.disabled = true;
+        saveBtn.style.opacity = '0.5';
+
+        try {
+          await VR.VariableService.register(varName, capturedValue);
+        } catch (err) {
+          errorMsg.textContent = err.message;
+          errorMsg.style.display = 'block';
+          saveBtn.disabled = false;
+          saveBtn.style.opacity = '1';
+          return;
+        }
+
+        this.close();
+
+        // Record the step — ordering is guaranteed because we close the modal
+        // and nothing else can paste/type until the user manually interacts.
+        const step = StepFactory.buildStoreFromUIStep(varName, capturedValue, sourceDescription);
+        const added = await this.state.addStep(step);
+        if (added) this.toast.show(added);
+      });
+
+      btnRow.appendChild(cancelBtn);
+      btnRow.appendChild(saveBtn);
+
+      container.appendChild(titleBar);
+      container.appendChild(sourceHint);
+      container.appendChild(varField);
+      container.appendChild(errorMsg);
+      container.appendChild(btnRow);
+
+      this.open(container);
+      setTimeout(() => varInput.focus(), 50);
+    }
+  }
+
+  /**
+   * Modal dialog for the "Verify" context menu action (fully manual).
+   *
+   * Prompts the user to type a complete verification statement.
+   * No DOM element is targeted, no selector is captured.
+   * The entered text is stored verbatim as a `validation` step.
+   */
+  class ManualVerifyModal extends ModalUI {
+    /**
+     * @param {import('./recording-state.js').RecordingState} state
+     * @param {import('./toast-notifier.js').ToastNotifier} toast
+     */
+    constructor(state, toast) {
+      super();
+      this.state = state;
+      this.toast = toast;
+    }
+
+    /** Opens the manual verification dialog — no element context required. */
+    show() {
+      const container = document.createElement('div');
+      container.style.cssText = 'display:flex;flex-direction:column;gap:14px;';
+
+      // Title bar
+      const titleBar = document.createElement('div');
+      titleBar.style.cssText = [
+        'font-size:14px;font-weight:700;color:#e2e8f0;',
+        'border-bottom:1px solid #1e2d3e;padding-bottom:10px;',
+        'display:flex;align-items:center;gap:8px;',
+      ].join('');
+      titleBar.innerHTML = '<span style="color:#34d399;font-size:16px;">\u2726</span> Verify Step';
+
+      // Instruction hint
+      const hint = document.createElement('div');
+      hint.style.cssText = [
+        'font-size:11px;color:#6b8094;background:#111e2e;',
+        'border-radius:5px;padding:6px 10px;border-left:2px solid #34d399;',
+      ].join('');
+      hint.textContent = 'Type the full verification statement according to the below template.';
+
+      // Textarea for the verification statement
+      const textarea = document.createElement('textarea');
+      textarea.placeholder = 'e.g. Verify that the <<appropriate source (UI field, page header, etc.)>> is displayed.';
+      textarea.style.cssText = [
+        'background:#111e2e;border:1px solid #253545;color:#e2e8f0;',
+        'padding:8px 10px;border-radius:6px;font-size:12px;outline:none;',
+        "resize:vertical;min-height:80px;font-family:'Outfit',sans-serif;line-height:1.5;",
+        'transition:border-color 0.15s;',
+      ].join('');
+      textarea.addEventListener('focus', () => { textarea.style.borderColor = '#0ea5e9'; });
+      textarea.addEventListener('blur', () => { textarea.style.borderColor = '#253545'; });
+      // Prevent the recorder from picking up keystrokes typed inside the modal.
+      ['keydown', 'keyup', 'keypress', 'input'].forEach((evt) =>
+        textarea.addEventListener(evt, (e) => e.stopPropagation())
+      );
+
+      // Buttons
+      const btnRow = document.createElement('div');
+      btnRow.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;';
+
+      const cancelBtn = this._makeButton('Cancel', '#253545', '#1e2d3e');
+      cancelBtn.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); this.close(); });
+
+      const saveBtn = this._makeButton('Save', '#0ea5e9', '#0284c7', '#fff');
+      saveBtn.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const text = textarea.value.trim();
+        if (!text) {
+          textarea.style.borderColor = '#ef4444';
+          setTimeout(() => { textarea.style.borderColor = '#253545'; }, 1500);
+          return;
+        }
+        this.close();
+        this._record(text);
+      });
+
+      btnRow.appendChild(cancelBtn);
+      btnRow.appendChild(saveBtn);
+
+      container.appendChild(titleBar);
+      container.appendChild(hint);
+      container.appendChild(textarea);
+      container.appendChild(btnRow);
+
+      this.open(container);
+      setTimeout(() => textarea.focus(), 50);
+    }
+
+    async _record(text) {
+      const step = StepFactory.buildManualVerifyStep(text);
+      const added = await this.state.addStep(step);
+      if (added) this.toast.show(added);
     }
   }
 
   VR.ModalUI = ModalUI;
   VR.ValidationModal = ValidationModal;
-  VR.DynamicValueModal = DynamicValueModal;
+  VR.ManualVerifyModal = ManualVerifyModal;
+  VR.RandomGeneratorModal = RandomGeneratorModal;
+  VR.StoreFromUIModal = StoreFromUIModal;
 })();

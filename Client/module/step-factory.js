@@ -11,7 +11,7 @@
   const VR = window.VeevaRecorder;
   const TextUtils = VR.TextUtils;
   const ElementInspector = VR.ElementInspector;
-  const { ELEMENT_TYPE_DISPLAY_NAMES, GENERIC_LABEL_BLOCKLIST } = VR.Constants;
+  const { ELEMENT_TYPE_DISPLAY_NAMES, ELEMENT_TYPE_KB_LABELS, GENERIC_LABEL_BLOCKLIST } = VR.Constants;
 
   const StepFactory = {
     /** Builds a `{ url, title }` snapshot of the current page. */
@@ -34,12 +34,18 @@
 
     /** Builds a step record for a manual screenshot action. */
     buildScreenshotStep() {
-      return {
+      const step = {
         timestamp: new Date().toISOString(),
         action: 'screenshot',
-        element: { type: 'screenshot', label: 'Take screenshot of the page' },
+        element: { type: 'screenshot', label: 'Capture Page Screenshot' },
         page: this.currentPageInfo(),
       };
+      step._kb = {
+        name: 'screenshot_veeva',
+        input: { action: 'screenshot', label: 'screenshot' },
+        output: 'Capture Page Screenshot.',
+      };
+      return step;
     },
 
     /** Builds a step + KB entry for storing a value in the agent's memory. */
@@ -69,7 +75,76 @@
       step._kb = {
         name: `memory_fetch_${TextUtils.toSlug(varName, Infinity).replace(/[^a-z0-9]/g, '_')}_veeva`,
         input: { action: 'memory_fetch', label: varName },
-        output: `Fetch the <<${varName}>> value from the memory.`,
+        output: `Fetch the '${varName}' value from the memory.`,
+      };
+      return step;
+    },
+
+    /**
+     * Builds a step + KB entry for capturing a value directly from a page element
+     * and storing it in session memory (right-click → "Store Value from UI").
+     *
+     * KB output: `Fetch the <<sourceDescription>> value from the page by storing it with the key '<<varName>>'`
+     *
+     * @param {string} varName           - The variable key to store the value under.
+     * @param {string} value             - The captured value from the UI element.
+     * @param {string} sourceDescription - Human-readable description of the source element.
+     */
+    buildStoreFromUIStep(varName, value, sourceDescription) {
+      const step = {
+        timestamp: new Date().toISOString(),
+        action: 'memory_store',
+        element: { type: 'memory', label: varName, inputValue: value, sourceDescription },
+        page: this.currentPageInfo(),
+      };
+      step._kb = {
+        name: `store_ui_${TextUtils.toSlug(varName, Infinity).replace(/[^a-z0-9]/g, '_')}_veeva`,
+        input: { action: 'memory_store', label: varName, value, sourceDescription },
+        output: `Fetch the ${sourceDescription} value from the page by storing it with the key '${varName}'.`,
+      };
+      return step;
+    },
+
+    /**
+     * Builds a step + KB entry for generating a dynamic random value
+     * (triggered via the right-click context menu — "Generate Random String"
+     * or "Generate Random Number").
+     *
+     * Output format:
+     *   no affix   → "Generate a <<length>> character <<stringType>> by storing it with the key \"<<varName>>\"."
+     *   prefix mode → "Generate a <<length>> character <<stringType>> with prefix '<<affixValue>>' by storing it with the key \"<<varName>>\"."
+     *   suffix mode → "Generate a <<length>> character <<stringType>> with suffix '<<affixValue>>' by storing it with the key \"<<varName>>\"."
+     *
+     * @param {string} varName     - Variable name chosen by the user.
+     * @param {'prefix'|'suffix'|'none'} mode - Which side the affix is on, or 'none'.
+     * @param {string} affixValue  - The prefix or suffix string entered by the user.
+     * @param {string} finalValue  - The assembled generated value (stored in memory).
+     * @param {number} length      - Character length of the random portion.
+     * @param {'alphanumeric'|'numeric'|'alphabetic'} stringType - Character set used.
+     */
+    buildDynamicValueStep(varName, mode, affixValue, finalValue, length, stringType) {
+      const step = {
+        timestamp: new Date().toISOString(),
+        action: 'memory_store',
+        element: { type: 'memory', label: varName, inputValue: finalValue },
+        page: this.currentPageInfo(),
+      };
+
+      // Template 12 (with affix): "Generate a N digit type username with suffix 'X' by storing it with the key \"Y\"."
+      // Template 13 (no affix):   "Create a random N characters string by storing it with the key \"Y\"."
+      let outputSentence;
+      if (affixValue && mode !== 'none') {
+        outputSentence =
+          `Generate a ${length} digit ${stringType} username with ${mode} '${affixValue}' by storing it with the key "${varName}".`;
+      } else {
+        outputSentence =
+          `Create a random ${length} characters string by storing it with the key "${varName}".`;
+      }
+
+      step._kb = {
+        name: `dynamic_${mode}_${TextUtils.toSlug(varName, Infinity).replace(/[^a-z0-9]/g, '_')}_veeva`,
+        input: { action: 'memory_store', label: varName, value: finalValue, mode, affixValue, length, stringType },
+        output: outputSentence,
       };
       return step;
     },
@@ -96,10 +171,35 @@
       step._kb = {
         name: `validate_${TextUtils.toSlug(label)}_veeva`,
         input: { action: 'validation', label },
-        output: `Verify that the '${label}' element is visible and correct.`,
+        output: `Verify that the '${label}' is displayed.`,
       };
       return step;
     },
+
+    /**
+     * Builds a step for a fully manual verify checkpoint.
+     * The user types the complete verification statement; no DOM element
+     * is captured, no selector is generated.
+     *
+     * KB output: exactly the text the user entered (already phrased as a sentence).
+     *
+     * @param {string} text - The verification statement entered by the user.
+     */
+    buildManualVerifyStep(text) {
+      const step = {
+        timestamp: new Date().toISOString(),
+        action: 'validation',
+        element: { type: 'validation', label: text },
+        page: this.currentPageInfo(),
+      };
+      step._kb = {
+        name: `verify_${TextUtils.toSlug(text)}_veeva`,
+        input: { action: 'validation', label: text },
+        output: text,
+      };
+      return step;
+    },
+
 
     /**
      * Builds a step for a custom-text validation checkpoint (Feature 1 — Option 1).
@@ -124,7 +224,7 @@
       step._kb = {
         name: `custom_validate_${TextUtils.toSlug(elementText || label)}_veeva`,
         input: { action: 'customValidation', label, elementText, validationText },
-        output: `Verify "${elementText}" ${validationText}.`,
+        output: `Verify that "${elementText}" ${validationText}.`,
       };
       return step;
     },
@@ -151,7 +251,7 @@
       step._kb = {
         name: `validate_presence_${TextUtils.toSlug(elementText || label)}_veeva`,
         input: { action: 'elementPresence', label, elementText, elementKind },
-        output: `Validate ${elementText} ${elementKind} is present.`,
+        output: `Verify that the ${elementText} ${elementKind} is displayed.`,
       };
       return step;
     },
@@ -311,6 +411,7 @@
       if (step.identifiers?.id) input.elementId = step.identifiers.id;
       if (step.identifiers?.ariaLabel) input.ariaLabel = step.identifiers.ariaLabel;
 
+      // Template 5: "Click on <label> <where>."
       return {
         name: `${namePrefix}_${slug}_veeva`,
         input,
@@ -345,29 +446,39 @@
     /** Builds the natural-language `output` sentence of a KB entry (may mutate `input.label` for select-from-named-menu cases). */
     _buildKbOutput(step, action, label, humanType, input) {
       const el = step.element;
+      // Properly-cased type label for KB templates (e.g. "Button", "Input", "TextArea").
+      const kbType = ELEMENT_TYPE_KB_LABELS[el.type] || humanType || 'Element';
 
       if (action === 'click') {
+        // Template 5:
+        //   No section context  → "Click Save Button."
+        //   With section context → "Click on Save Button under Study Countries Section."
         return step.dropdownParent
-          ? `Click the ${label} button in ${step.dropdownParent}.`
-          : `Click the ${label} ${humanType}.`;
+          ? `Click on ${label} ${kbType} under ${step.dropdownParent}.`
+          : `Click ${label} ${kbType}.`;
       }
 
       if (action === 'enter') {
-        return `Enter <<${el.inputValue || 'value'}>> in the ${el.label || el.placeholder || 'input'} input field.`;
+        // Template 4: "Enter '<value>' in the <field_name> <Input|TextArea> Field."
+        const fieldKbType = el.tag === 'textarea' ? 'TextArea' : 'Input';
+        const value = el.inputValue || '<<value>>';
+        const fieldLabel = el.label || el.placeholder || 'input';
+        return `Enter '${value}' in the ${fieldLabel} ${fieldKbType} Field.`;
       }
 
       if (action === 'select') {
+        // Template 9: "Select '<value>' from the <field_name> Dropdown field."
         const selectedValue = el.selectedValue || el.inputValue || 'value';
         const parentContext = step.dropdownParent || el.label || 'dropdown';
 
         if (parentContext === 'Tab Collections' || parentContext === 'User Profile') {
           input.label = parentContext;
-          return `Select ${selectedValue} from ${parentContext}.`;
         }
         if (el.hasInput) {
-          return `Enter ${selectedValue} and select ${selectedValue} from '${parentContext}' dropdown.`;
+          // Searchable dropdown — user types then selects
+          return `Enter '${selectedValue}' and select '${selectedValue}' from the ${parentContext} Dropdown field.`;
         }
-        return `Select ${selectedValue} from '${parentContext}' dropdown.`;
+        return `Select '${selectedValue}' from the ${parentContext} Dropdown field.`;
       }
 
       return '';

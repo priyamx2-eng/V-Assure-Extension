@@ -13,13 +13,14 @@
   class ControlPanel {
     /**
      * @param {import('./07-recording-state.js').RecordingState} state
-     * @param {import('./08-toast-notifier.js').ToastNotifier} toast
+     * @param {import('./toast-notifier.js').ToastNotifier} toast
      */
     constructor(state, toast) {
       this.state = state;
       this.toast = toast;
       this.container = null;
-      this.stepInput = null;
+      this.buttons = {};
+      this.isPaused = false;
 
       this._drag = { isDragging: false, startX: 0, startY: 0, offsetX: 0, offsetY: 0 };
     }
@@ -29,17 +30,33 @@
       if (this.container) return;
 
       this.container = this._buildContainer();
-      this.stepInput = this._buildStepInputSection();
-      const screenshotButton = this._buildScreenshotButton();
+      const buttonsWrapper = this._buildButtonsSection();
 
-      this.container.appendChild(this.stepInput.wrapper);
-      this.container.appendChild(screenshotButton);
+      this.container.appendChild(buttonsWrapper);
       document.body.appendChild(this.container);
     }
 
     /** Shows/hides the panel based on current recording state. */
     updateVisibility() {
-      if (this.container) this.container.style.display = this.state.isRecording ? 'flex' : 'none';
+      const shouldShow = this.state.isRecording || this.isPaused;
+      if (this.container) {
+        this.container.style.display = shouldShow ? 'flex' : 'none';
+        this._updateButtonStates();
+      }
+    }
+
+    _updateButtonStates() {
+      if (!this.buttons.continue) return;
+      this.buttons.continue.disabled = this.state.isRecording;
+      this.buttons.pause.disabled = !this.state.isRecording;
+      this.buttons.screenshot.disabled = !this.state.isRecording;
+      this.buttons.stop.disabled = !this.state.isRecording && !this.isPaused;
+
+      // Update opacity and cursor for disabled state visually
+      Object.values(this.buttons).forEach(btn => {
+        btn.style.opacity = btn.disabled ? '0.35' : '1';
+        btn.style.cursor = btn.disabled ? 'not-allowed' : 'pointer';
+      });
     }
 
     _buildContainer() {
@@ -47,10 +64,10 @@
       container.id = OWN_UI_IDS.panel;
       container.style.cssText = `
         position:fixed;top:20px;right:20px;z-index:2147483647;
-        background:#080d14;border:1px solid #1e2d3e;border-radius:8px;padding:12px;
-        display:none;flex-direction:column;gap:10px;font-family:'Outfit',sans-serif;
-        color:#e2e8f0;box-shadow:0 8px 24px rgba(0,0,0,0.5);width:180px;
-        cursor:move;user-select:none;
+        background:#080d14;border:1px solid #1e2d3e;border-radius:20px;padding:6px 8px;
+        display:none;flex-direction:row;gap:6px;font-family:'Outfit',sans-serif;
+        color:#e2e8f0;box-shadow:0 8px 24px rgba(0,0,0,0.5);
+        cursor:move;user-select:none;align-items:center;
       `;
       container.addEventListener('mousedown', this._onDragStart.bind(this));
       document.addEventListener('mouseup', this._onDragEnd.bind(this));
@@ -58,63 +75,58 @@
       return container;
     }
 
-    _buildStepInputSection() {
-      const wrapper = document.createElement('div');
-      wrapper.style.cssText = 'display:flex;flex-direction:column;gap:4px;';
-
-      const label = document.createElement('label');
-      label.innerText = 'Current Step:';
-      label.style.cssText = 'font-size:11px;color:#6b8094;font-weight:600;';
-
-      const input = document.createElement('input');
-      input.type = 'text';
-      input.id = OWN_UI_IDS.stepInput;
-      input.placeholder = 'e.g., Step 1';
-      input.setAttribute('autocomplete', 'off');
-      input.style.cssText = `
-        background:#111e2e;border:1px solid #253545;color:#e2e8f0;
-        padding:6px 8px;border-radius:4px;font-size:12px;outline:none;
+    _createPanelButton(icon, title, onClick) {
+      const button = document.createElement('button');
+      button.innerText = icon;
+      button.title = title;
+      button.style.cssText = `
+        background:#111e2e;border:1px solid #1e2d3e;color:#e2e8f0;
+        width:32px;height:32px;border-radius:50%;font-size:14px;cursor:pointer;
+        display:flex;align-items:center;justify-content:center;
+        transition:all 0.15s;padding:0;outline:none;
       `;
+      button.onmouseover = () => { if (!button.disabled) { button.style.background = '#1e2d3e'; button.style.borderColor = '#22d3ee'; } };
+      button.onmouseout = () => { if (!button.disabled) { button.style.background = '#111e2e'; button.style.borderColor = '#1e2d3e'; } };
 
-      // Prevent keystrokes in the panel's own input from being picked up
-      // by the page-wide recording listeners.
+      button.addEventListener('click', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        if (!button.disabled) onClick(e);
+      });
+
       ['keydown', 'keyup', 'keypress', 'input'].forEach((evt) =>
-        input.addEventListener(evt, (e) => e.stopPropagation())
+        button.addEventListener(evt, (e) => e.stopPropagation())
       );
 
-      input.addEventListener('change', () => this._onStepLabelChange(input));
-
-      wrapper.appendChild(label);
-      wrapper.appendChild(input);
-      return { wrapper, input };
-    }
-
-    async _onStepLabelChange(input) {
-      const value = input.value.trim();
-      this.state.userStep = value || null;
-      if (!value) return;
-
-      const step = await this.state.addStep(StepFactory.buildStepMarker(value));
-      if (step) this.toast.show(step);
-    }
-
-    _buildScreenshotButton() {
-      const button = document.createElement('button');
-      button.innerText = '📷 Screenshot';
-      button.style.cssText = `
-        background:#253545;border:1px solid #1e2d3e;color:#e2e8f0;
-        padding:8px 10px;border-radius:4px;font-size:12px;cursor:pointer;
-        font-weight:600;transition:background 0.15s;
-      `;
-      button.onmouseover = () => { button.style.background = '#1e2d3e'; };
-      button.onmouseout = () => { button.style.background = '#253545'; };
-      button.addEventListener('click', (e) => this._onScreenshotClick(e));
       return button;
     }
 
-    async _onScreenshotClick(e) {
-      e.stopPropagation();
-      e.preventDefault();
+    _buildButtonsSection() {
+      const wrapper = document.createElement('div');
+      wrapper.style.cssText = 'display:flex;flex-direction:row;gap:6px;align-items:center;';
+
+      this.buttons.screenshot = this._createPanelButton('📸', 'Take Screenshot', () => this._onScreenshotClick());
+      this.buttons.pause = this._createPanelButton('⏸', 'Pause Recording', () => this._setRecordingState(false, true));
+      this.buttons.continue = this._createPanelButton('▶', 'Continue Recording', () => this._setRecordingState(true, false));
+      this.buttons.stop = this._createPanelButton('■', 'Stop Recording', () => this._setRecordingState(false, false));
+
+      wrapper.appendChild(this.buttons.screenshot);
+      wrapper.appendChild(this.buttons.pause);
+      wrapper.appendChild(this.buttons.continue);
+      wrapper.appendChild(this.buttons.stop);
+
+      return wrapper;
+    }
+
+    async _setRecordingState(isRecording, isPaused = false) {
+      this.isPaused = isPaused;
+      this.state.isRecording = isRecording;
+      await this.state.save();
+      await this.state.updateBadge();
+      this.updateVisibility();
+    }
+
+    async _onScreenshotClick() {
       const step = await this.state.addStep(StepFactory.buildScreenshotStep());
       if (step) this.toast.show(step);
     }

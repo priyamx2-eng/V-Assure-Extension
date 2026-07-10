@@ -18,16 +18,12 @@
 (() => {
   'use strict';
   const VR = window.VeevaRecorder;
-  const TextUtils = VR.TextUtils;
-  const ElementInspector = VR.ElementInspector;
-  const StepFactory = VR.StepFactory;
-  const { buildBestSelector, getElementKind } = VR.DomHelpers;
   const { OWN_UI_IDS, CONTEXT_MENU_ACTION_IDS } = VR.Constants;
 
   class ContextMenuUI {
     /**
-     * @param {import('./07-recording-state.js').RecordingState} state
-     * @param {import('./08-toast-notifier.js').ToastNotifier} toast
+     * @param {import('./recording-state.js').RecordingState} state
+     * @param {import('./toast-notifier.js').ToastNotifier} toast
      */
     constructor(state, toast) {
       this.state = state;
@@ -35,11 +31,12 @@
       this.menuEl = null;
       this._lastTargetEl = null;
       this._onDocClick = this._destroy.bind(this);
-      this._onScroll  = this._destroy.bind(this);
+      this._onScroll = this._destroy.bind(this);
 
       // Modal instances — created once, reused across invocations.
-      this._validationModal   = new VR.ValidationModal(state, toast);
-      this._dynamicValueModal = new VR.DynamicValueModal(toast);
+      this._manualVerifyModal    = new VR.ManualVerifyModal(state, toast);
+      this._randomGeneratorModal = new VR.RandomGeneratorModal(state, toast);
+      this._storeFromUIModal     = new VR.StoreFromUIModal(state, toast);
 
       /**
        * Declarative context-menu configuration.
@@ -55,39 +52,32 @@
        */
       this._menuConfig = [
         {
-          id:     CONTEXT_MENU_ACTION_IDS.VALIDATE,
-          label:  'Validate',
-          icon:   '\u2726',
-          group:  1,
-          action: (el) => this._actionValidate(el),
+          id: CONTEXT_MENU_ACTION_IDS.VALIDATE,
+          label: 'Verify',
+          icon: '\u2726',
+          group: 1,
+          action: () => this._actionVerify(),
         },
         {
-          id:     CONTEXT_MENU_ACTION_IDS.VALIDATE_ELEMENT,
-          label:  'Validate Element',
-          icon:   '\u2714',
-          group:  1,
-          action: (el) => this._actionValidateElement(el),
+          id: CONTEXT_MENU_ACTION_IDS.RANDOM_STRING,
+          label: 'Generate Random String',
+          icon: '🔤',
+          group: 2,
+          action: () => this._actionRandomGenerate('string'),
         },
         {
-          id:     CONTEXT_MENU_ACTION_IDS.DYNAMIC_PREFIX,
-          label:  'Dynamic Value with Prefix',
-          icon:   '\u2295',
-          group:  2,
-          action: () => this._actionDynamicValue('prefix'),
+          id: CONTEXT_MENU_ACTION_IDS.RANDOM_NUMBER,
+          label: 'Generate Random Number',
+          icon: '🔢',
+          group: 2,
+          action: () => this._actionRandomGenerate('number'),
         },
         {
-          id:     CONTEXT_MENU_ACTION_IDS.DYNAMIC_SUFFIX,
-          label:  'Dynamic Value with Suffix',
-          icon:   '\u2295',
-          group:  2,
-          action: () => this._actionDynamicValue('suffix'),
-        },
-        {
-          id:     CONTEXT_MENU_ACTION_IDS.COPY_SELECTOR,
-          label:  'Copy Selector',
-          icon:   '\u29C9',
-          group:  3,
-          action: (el) => this._actionCopySelector(el),
+          id: CONTEXT_MENU_ACTION_IDS.STORE_FROM_UI,
+          label: 'Store Value from UI',
+          icon: '📥',
+          group: 3,
+          action: () => this._actionStoreFromUI(),
         },
       ];
     }
@@ -137,8 +127,8 @@
 
       // Destroy on the next click anywhere or on scroll.
       setTimeout(() => {
-        document.addEventListener('click',  this._onDocClick, { once: true, capture: true });
-        document.addEventListener('scroll', this._onScroll,   { once: true, capture: true });
+        document.addEventListener('click', this._onDocClick, { once: true, capture: true });
+        document.addEventListener('scroll', this._onScroll, { once: true, capture: true });
       }, 0);
     }
 
@@ -171,60 +161,35 @@
         this.menuEl.remove();
         this.menuEl = null;
       }
-      document.removeEventListener('click',  this._onDocClick, true);
-      document.removeEventListener('scroll', this._onScroll,   true);
+      document.removeEventListener('click', this._onDocClick, true);
+      document.removeEventListener('scroll', this._onScroll, true);
     }
 
     // ── Private: action handlers ─────────────────────────────────────────
 
-    /** Opens the custom-text validation modal for the right-clicked element. */
-    _actionValidate(el) {
-      if (!el) return;
-      this._validationModal.show(el);
+    /**
+     * Opens the manual verification modal.
+     * No element target is required — the user types the full statement.
+     */
+    _actionVerify() {
+      this._manualVerifyModal.show();
     }
 
     /**
-     * Immediately records an element-presence step — no modal required.
-     * Resolves the element's visible text and kind from the DOM.
+     * Opens the random value generator modal.
+     * @param {'string'|'number'} mode
      */
-    async _actionValidateElement(el) {
-      if (!el) return;
-
-      const label =
-        ElementInspector.resolveLabel(el) ||
-        el.getAttribute('aria-label') ||
-        el.getAttribute('title') ||
-        ElementInspector.findNearbyLabel(el) ||
-        el.innerText?.trim()?.substring(0, 60) ||
-        'element';
-
-      const elementText =
-        TextUtils.clean(el.innerText || el.textContent || label).substring(0, 80) || label;
-      const elementKind = getElementKind(el);
-      const selector    = buildBestSelector(el);
-
-      const step  = StepFactory.buildElementPresenceStep(label, selector, elementText, elementKind);
-      const added = await this.state.addStep(step);
-      if (added) this.toast.show(added);
+    _actionRandomGenerate(mode) {
+      this._randomGeneratorModal.show(mode);
     }
 
-    /** Opens the dynamic value generation modal in prefix or suffix mode. */
-    _actionDynamicValue(mode) {
-      this._dynamicValueModal.show(mode);
-    }
-
-    /** Copies the best CSS selector for the right-clicked element to the clipboard. */
-    _actionCopySelector(el) {
-      if (!el) return;
-      const selector = buildBestSelector(el);
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(selector).then(() => {
-          this.toast.show({
-            step: '—',
-            action: 'validation',
-            element: { label: `Selector copied: ${selector}`, type: 'validation' },
-          });
-        });
+    /**
+     * Opens the Store-from-UI modal for the last right-clicked element.
+     * Captures the element's visible text/value and prompts for a variable name.
+     */
+    _actionStoreFromUI() {
+      if (this._lastTargetEl) {
+        this._storeFromUIModal.show(this._lastTargetEl);
       }
     }
   }
