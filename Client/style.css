@@ -438,6 +438,31 @@ body {
   border: 1px solid rgba(244, 114, 182, 0.25);
 }
 
+.action-pill.date_generate {
+  background: rgba(56, 189, 248, 0.12);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.25);
+}
+
+.action-pill.upload {
+  background: rgba(251, 146, 60, 0.12);
+  color: #fb923c;
+  border: 1px solid rgba(251, 146, 60, 0.25);
+}
+
+.action-pill.validation {
+  background: rgba(52, 211, 153, 0.12);
+  color: #34d399;
+  border: 1px solid rgba(52, 211, 153, 0.25);
+}
+
+.action-pill.memory_store,
+.action-pill.memory_fetch {
+  background: rgba(167, 139, 250, 0.12);
+  color: #a78bfa;
+  border: 1px solid rgba(167, 139, 250, 0.25);
+}
+
 .type-tag {
   font-family: 'IBM Plex Mono', monospace;
   font-size: 9px;

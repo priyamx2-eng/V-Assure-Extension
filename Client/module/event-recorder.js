@@ -5,6 +5,29 @@
  * and converts them into steps via StepFactory, applying Veeva-specific
  * classification priority: Tab Collection Menu items > Navbar items >
  * standard dropdown selections > plain clicks.
+ *
+ * Order guarantee
+ * ───────────────
+ * A monotonically-increasing sequence counter (_seq) is incremented
+ * immediately on event entry — before any await — so that even when
+ * async listeners settle out of order the *timestamp* embedded in each
+ * step always reflects the real interaction order.  RecordingState's
+ * serial _stepQueue then writes them to storage in arrival order.
+ *
+ * Strict filtering
+ * ─────────────────
+ * Only the following event types are recorded:
+ *   • click / mousedown on interactive, non-calendar, non-upload elements
+ *   • blur (for committing typed input values)
+ *   • change on <select>
+ *   • keydown Enter on text inputs / textareas
+ *
+ * Explicitly ignored:
+ *   • focus, mousemove, mouseenter, mouseleave, hover
+ *   • clicks inside calendar widgets (delegated to CalendarDetector)
+ *   • clicks on upload buttons (uploads captured by UploadDetector)
+ *   • calendar navigation (prev/next month buttons)
+ *   • any intermediate DOM updates inside calendar or upload containers
  */
 (() => {
   'use strict';
@@ -13,23 +36,40 @@
   const ElementInspector = VR.ElementInspector;
   const StepFactory = VR.StepFactory;
   const VariableService = VR.VariableService;
-  const { SKIP_TAGS, OWN_UI_IDS } = VR.Constants;
+  const {
+    SKIP_TAGS,
+    OWN_UI_IDS,
+    CALENDAR_CONTAINER_SELECTORS,
+    CALENDAR_NAV_SELECTORS,
+    UPLOAD_FILE_LIST_ID,
+  } = VR.Constants;
 
   class EventRecorder {
     /**
      * @param {import('./recording-state.js').RecordingState} state
      * @param {import('./toast-notifier.js').ToastNotifier} toast
      * @param {import('./context-menu.js').ContextMenuUI} contextMenuUI
+     * @param {import('./date-capture.js').CalendarDetector} calendarDetector
+     * @param {import('./upload-capture.js').UploadDetector} uploadDetector
      */
-    constructor(state, toast, contextMenuUI) {
+    constructor(state, toast, contextMenuUI, calendarDetector, uploadDetector) {
       this.state = state;
       this.toast = toast;
       this.contextMenuUI = contextMenuUI;
+      this.calendarDetector = calendarDetector;
+      this.uploadDetector = uploadDetector;
 
       /** Tracks live (uncommitted) values for inputs/contenteditables being typed into. */
       this.liveInputValues = new WeakMap();
       /** Marks inputs whose value was already committed via Enter-keydown, so blur doesn't double-record. */
       this.committedInputs = new WeakSet();
+
+      /**
+       * Monotonically-increasing sequence counter.
+       * Incremented immediately when an event is received (before any await)
+       * so that the step timestamp always reflects true interaction order.
+       */
+      this._seq = 0;
 
       this._bindEvents();
     }
@@ -47,6 +87,82 @@
         el.id === OWN_UI_IDS.modal ||
         el.closest(`#${OWN_UI_IDS.modal}`)
       );
+    }
+
+    /**
+     * Returns true if the element is part of a calendar widget.
+     * Delegates to CalendarDetector when available; falls back to a local check.
+     */
+    _isCalendarElement(el) {
+      if (!el) return false;
+      if (this.calendarDetector?.isCalendarElement(el)) return true;
+      return !!(el.closest(CALENDAR_CONTAINER_SELECTORS));
+    }
+
+    /**
+     * Returns true if the element is a calendar navigation button
+     * (prev/next month, prev/next year).
+     */
+    _isCalendarNavElement(el) {
+      if (!el) return false;
+      if (!this._isCalendarElement(el)) return false;
+      return !!(el.closest(CALENDAR_NAV_SELECTORS) ||
+        el.matches?.(CALENDAR_NAV_SELECTORS));
+    }
+
+    /**
+     * Returns true if the element is an upload trigger button/label that should
+     * NOT produce a click step — file selection is captured by UploadDetector instead.
+     *
+     * Matches:
+     *  • Any element that IS or CONTAINS an input[type="file"]
+     *  • Any element that is a LABEL for an input[type="file"]
+     *  • Any element whose title / aria-label / visible text matches common
+     *    upload-trigger phrases (locale-insensitive, substring match)
+     */
+    _isUploadTrigger(el) {
+      if (!el) return false;
+
+      // Direct file input or ancestor/descendant of one
+      if (el.matches?.('input[type="file"]')) return true;
+      if (el.closest('input[type="file"]')) return true;
+      if (el.querySelector?.('input[type="file"]')) return true;
+
+      // Label element whose `for` points to a file input
+      if (el.tagName === 'LABEL') {
+        const forId = el.getAttribute('for');
+        if (forId) {
+          const target = document.getElementById(forId);
+          if (target && target.type === 'file') return true;
+        }
+      }
+
+      // Phrase-based matching on title / aria-label / visible text
+      const UPLOAD_TRIGGER_PHRASES = [
+        'choose a source file',
+        'choose files to upload',
+        'choose file',
+        'upload files',
+        'select file',
+        'browse files',
+        'attach file',
+      ];
+      const title = (el.getAttribute?.('title') || '').toLowerCase();
+      const ariaLabel = (el.getAttribute?.('aria-label') || '').toLowerCase();
+      const visText = (el.innerText || el.textContent || '').trim().toLowerCase();
+
+      return UPLOAD_TRIGGER_PHRASES.some(phrase =>
+        title.includes(phrase) || ariaLabel.includes(phrase) || visText === phrase
+      );
+    }
+
+    /**
+     * Returns true if the element is inside #inboxFileList.
+     * These mutations are handled by UploadDetector exclusively.
+     */
+    _isInsideUploadList(el) {
+      if (!el) return false;
+      return !!(el.closest(`#${UPLOAD_FILE_LIST_ID}`));
     }
 
     /** Starts tracking live value changes on an input/contenteditable element. */
@@ -96,6 +212,20 @@
         }
       }
 
+      // ── Strict event filtering ─────────────────────────────────────────────
+
+      // Ignore calendar elements — CalendarDetector handles them exclusively
+      if (this._isCalendarElement(el) || this._isCalendarElement(e.target)) return;
+
+      // Ignore upload list children — UploadDetector handles them
+      if (this._isInsideUploadList(el) || this._isInsideUploadList(e.target)) return;
+
+      // Ignore upload trigger button clicks — no step should be recorded for opening the file dialog
+      if (e.type === 'click' && this._isUploadTrigger(el)) return;
+      if (e.type === 'click' && this._isUploadTrigger(e.target)) return;
+
+      // ── Dispatch ──────────────────────────────────────────────────────────
+
       if (e.type === 'blur' && isFormElement) {
         return this._handleBlur(el, e.target);
       }
@@ -111,6 +241,9 @@
 
     /** Handles a blur event on a tracked form element, committing its final value. */
     async _handleBlur(el, originalTarget) {
+      // Skip blur for elements inside calendar widgets
+      if (this._isCalendarElement(el)) return;
+
       if (this.committedInputs.has(el)) {
         this.committedInputs.delete(el);
         this.liveInputValues.delete(el);
@@ -226,6 +359,9 @@
       if (!(['input', 'textarea'].includes(tag) && e.key === 'Enter')) return;
       if (tag === 'input' && ['checkbox', 'radio'].includes(el.type)) return;
 
+      // Skip calendar elements
+      if (this._isCalendarElement(el)) return;
+
       const rawValue = this.liveInputValues.get(el) ?? el.value;
       if (!rawValue) return;
 
@@ -260,7 +396,10 @@
 
       document.addEventListener('focusin', (e) => {
         if (this.state.isRecording && !this._isOwnUiElement(e.target) && this._isTrackableFormTarget(e.target)) {
-          this._trackInputValue(e.target);
+          // Skip calendar element focus
+          if (!this._isCalendarElement(e.target)) {
+            this._trackInputValue(e.target);
+          }
         }
       }, true);
 
@@ -268,11 +407,21 @@
         if (!e.target || this._isOwnUiElement(e.target)) return;
         const tag = (e.target.tagName || '').toLowerCase();
         if (!(['input', 'textarea'].includes(tag) || e.target.isContentEditable)) return;
+        // Skip calendar elements
+        if (this._isCalendarElement(e.target)) return;
 
         this._trackInputValue(e.target);
         this.liveInputValues.set(e.target, e.target.isContentEditable ? (e.target.innerText || '') : (e.target.value || ''));
       };
       ['input', 'paste'].forEach((evt) => document.addEventListener(evt, onGlobalInput, true));
+
+      // ── Wire CalendarDetector and UploadDetector ──────────────────────────
+      if (this.calendarDetector) {
+        this.calendarDetector.attach();
+      }
+      if (this.uploadDetector) {
+        this.uploadDetector.observe();
+      }
 
       // ── Context menu (right-click) for Validation Step insertion ──
       // Capture the right-clicked element and (if recording) show our

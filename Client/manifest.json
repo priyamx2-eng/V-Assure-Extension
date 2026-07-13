@@ -25,6 +25,8 @@
         "module/modal-ui.js",
         "module/control-panel.js",
         "module/context-menu.js",
+        "module/date-capture.js",
+        "module/upload-capture.js",
         "module/event-recorder.js",
         "module/runtime-message-handler.js",
         "module/content.js"

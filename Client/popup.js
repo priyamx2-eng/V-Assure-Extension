@@ -29,6 +29,8 @@ function msgTab(type, data = {}) {
               "module/modal-ui.js",
               "module/control-panel.js",
               "module/context-menu.js",
+              "module/date-capture.js",
+              "module/upload-capture.js",
               "module/event-recorder.js",
               "module/runtime-message-handler.js",
               "module/content.js"
@@ -269,6 +271,15 @@ function stepToKB(step) {
   } else if (step.action === 'memory_fetch') {
     // Template 2: "Fetch the '<key>' value from the memory."
     output = `Fetch the '${el.label}' value from the memory.`;
+  } else if (step.action === 'date_generate') {
+    // Date generation: KB output is stored verbatim in step._kb.output
+    output = step._kb?.output ||
+      `Generate date by storing it with the Key "${el.label}".`;
+  } else if (step.action === 'upload') {
+    // File upload
+    const filename = el.label || 'file';
+    const section  = el.inputValue || 'Upload Files';
+    output = `Upload 'upload-testdata-docs/${filename}' to the ${section} section.`;
   }
 
   const slug = label.toLowerCase().replace(/[^a-z0-9\s]/g, '').trim()

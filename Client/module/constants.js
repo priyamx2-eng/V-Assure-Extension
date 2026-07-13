@@ -137,6 +137,8 @@
     validation: '#34d399',
     customValidation: '#34d399',
     elementPresence: '#a78bfa',
+    date_generate: '#38bdf8',
+    upload: '#fb923c',
   };
   const TOAST_DEFAULT_COLOR = '#94a3b8';
 
@@ -154,6 +156,51 @@
 
   /** Separator placed between a prefix/suffix and the 8-digit number. */
   const DYNAMIC_VALUE_SEPARATOR = '_';
+
+  // ── File Upload Capture constants ─────────────────────────────────────────
+
+  /** DOM id of the file-list container observed for completed uploads. */
+  const UPLOAD_FILE_LIST_ID = 'inboxFileList';
+
+  /** Base path prepended to every uploaded filename in generated prompts. */
+  const UPLOAD_BASE_PATH = 'upload-testdata-docs/';
+
+  // ── Date Capture constants ────────────────────────────────────────────────
+
+  /** chrome.storage.local key persisting the user's chosen timezone for date generation. */
+  const DATE_CAPTURE_TZ_KEY = 'dateCaptureTz';
+
+  /** chrome.storage.local key persisting the last used variable name for date generation. */
+  const DATE_CAPTURE_VAR_KEY = 'dateCaptureVarName';
+
+  /**
+   * Selectors that identify calendar / datepicker container elements.
+   * Clicks inside these containers (other than final date selection) are ignored.
+   */
+  const CALENDAR_CONTAINER_SELECTORS = [
+    '[role="grid"]',
+    '[class*="DayGrid"]',
+    '[class*="calendar"]',
+    '[class*="datepicker"]',
+    '[class*="date-picker"]',
+    '[class*="CalendarDay"]',
+    '[class*="rdp"]',
+    '[class*="react-calendar"]',
+    '[class*="flatpickr"]',
+  ].join(', ');
+
+  /** Selectors that identify calendar navigation buttons (prev/next month). */
+  const CALENDAR_NAV_SELECTORS = [
+    '[class*="prev"]',
+    '[class*="next"]',
+    '[class*="navButton"]',
+    '[class*="nav-button"]',
+    '[class*="month-nav"]',
+    '[aria-label*="previous month" i]',
+    '[aria-label*="next month" i]',
+    '[aria-label*="previous year" i]',
+    '[aria-label*="next year" i]',
+  ].join(', ');
 
   /**
    * Produces the variable reference string that replaces a generated value
@@ -196,5 +243,11 @@
     DYNAMIC_VALUE_SEPARATOR,
     VARIABLE_SYNTAX,
     CONTEXT_MENU_ACTION_IDS,
+    UPLOAD_FILE_LIST_ID,
+    UPLOAD_BASE_PATH,
+    DATE_CAPTURE_TZ_KEY,
+    DATE_CAPTURE_VAR_KEY,
+    CALENDAR_CONTAINER_SELECTORS,
+    CALENDAR_NAV_SELECTORS,
   };
 })();

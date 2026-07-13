@@ -13,11 +13,15 @@
     const panel = new VR.ControlPanel(state, toast);
     const contextMenuUI = new VR.ContextMenuUI(state, toast);
 
+    // New detectors — constructed before EventRecorder so they're ready to be wired
+    const calendarDetector = new VR.CalendarDetector(state, toast);
+    const uploadDetector   = new VR.UploadDetector(state, toast);
+
     await state.load();
     await VR.SessionMemory.load();
 
-    new VR.EventRecorder(state, toast, contextMenuUI);
-    new VR.RuntimeMessageHandler(state, toast, panel).listen();
+    new VR.EventRecorder(state, toast, contextMenuUI, calendarDetector, uploadDetector);
+    new VR.RuntimeMessageHandler(state, toast, panel, uploadDetector).listen();
 
     const renderPanel = () => {
       panel.create();

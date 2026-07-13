@@ -202,6 +202,78 @@
 
 
     /**
+     * Builds the first of two date-capture steps:
+     * "Generate <<offset>> <<timezone>> date in <<format>> format by storing it with the Key \"<<varName>>\""
+     *
+     * @param {string} varName   - Variable key to store the generated date under.
+     * @param {string} offset    - Day offset string, e.g. "+1", "-1", "0".
+     * @param {string} timezone  - Timezone label chosen by the user, e.g. "PST".
+     * @param {string} dateFormat - Auto-detected format token, e.g. "DD Mmm YYYY".
+     */
+    buildDateGenerateStep(varName, offset, timezone, dateFormat) {
+      const output = `Generate ${offset} ${timezone} date in ${dateFormat} format by storing it with the Key "${varName}"`;
+      const step = {
+        timestamp: new Date().toISOString(),
+        action: 'date_generate',
+        element: { type: 'memory', label: varName, inputValue: dateFormat },
+        page: this.currentPageInfo(),
+      };
+      step._kb = {
+        name: `date_generate_${TextUtils.toSlug(varName, Infinity).replace(/[^a-z0-9]/g, '_')}_veeva`,
+        input: { action: 'date_generate', label: varName, offset, timezone, dateFormat },
+        output,
+      };
+      return step;
+    },
+
+    /**
+     * Builds the second of two date-capture steps:
+     * "Enter the generated date in the <<fieldName>> <<fieldType>> Field."
+     *
+     * @param {string} fieldName - Label of the date input field.
+     * @param {string} fieldType - KB type of the field (e.g. "Input").
+     */
+    buildDateEnterStep(fieldName, fieldType) {
+      const output = `Enter the generated date in the ${fieldName} ${fieldType} Field.`;
+      const step = {
+        timestamp: new Date().toISOString(),
+        action: 'enter',
+        element: { type: 'input', label: fieldName, inputValue: '<<generated_date>>' },
+        page: this.currentPageInfo(),
+      };
+      step._kb = {
+        name: `date_enter_${TextUtils.toSlug(fieldName, Infinity).replace(/[^a-z0-9]/g, '_')}_veeva`,
+        input: { action: 'enter', label: fieldName, value: '<<generated_date>>' },
+        output,
+      };
+      return step;
+    },
+
+    /**
+     * Builds a step for a completed file upload.
+     * KB output: "Upload 'upload-testdata-docs/<<filename>>' to the <<section>> section."
+     *
+     * @param {string} filename - The uploaded file's name (no path).
+     * @param {string} section  - Human-readable label of the upload section.
+     */
+    buildFileUploadStep(filename, section) {
+      const { UPLOAD_BASE_PATH } = VR.Constants;
+      const output = `Upload '${UPLOAD_BASE_PATH}${filename}' to the ${section} section.`;
+      const step = {
+        timestamp: new Date().toISOString(),
+        action: 'upload',
+        element: { type: 'file-upload', label: filename, inputValue: section },
+        page: this.currentPageInfo(),
+      };
+      step._kb = {
+        name: `upload_${TextUtils.toSlug(filename, Infinity).replace(/[^a-z0-9]/g, '_')}_veeva`,
+        input: { action: 'upload', label: filename, filename: `${UPLOAD_BASE_PATH}${filename}`, section },
+        output,
+      };
+      return step;
+    },
+
+    /**
      * Builds a step for a custom-text validation checkpoint (Feature 1 — Option 1).
      * The user provides the full validation description; the recorder combines
      * it with the element's own visible text to produce the KB output.

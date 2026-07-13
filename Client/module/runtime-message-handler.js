@@ -17,11 +17,13 @@
      * @param {import('./recording-state.js').RecordingState} state
      * @param {import('./toast-notifier.js').ToastNotifier} toast
      * @param {import('./control-panel.js').ControlPanel} panel
+     * @param {import('./upload-capture.js').UploadDetector} [uploadDetector]
      */
-    constructor(state, toast, panel) {
+    constructor(state, toast, panel, uploadDetector) {
       this.state = state;
       this.toast = toast;
       this.panel = panel;
+      this.uploadDetector = uploadDetector || null;
       this._handlers = {
         START: () => {
           this.panel.isPaused = false;
@@ -82,6 +84,9 @@
       this.state.isRecording = false;
       await this.state.fullReset();     // Clears steps, counter, random seeds.
       await SessionMemory.clear();      // Wipes all generated variable→value pairs.
+      if (this.uploadDetector) {
+        this.uploadDetector.reset();    // Clears the seen-filenames Set.
+      }
       this.panel.updateVisibility();
       return { ok: true };
     }
