@@ -146,6 +146,7 @@
         'select file',
         'browse files',
         'attach file',
+        'choose document type',   // Issue 3: suppress "Choose document type" button clicks
       ];
       const title = (el.getAttribute?.('title') || '').toLowerCase();
       const ariaLabel = (el.getAttribute?.('aria-label') || '').toLowerCase();
@@ -177,6 +178,12 @@
           // Element may have been detached — safe to ignore.
         }
       };
+
+      // Issue 5: snapshot the value AT first focus so blur can tell whether the
+      // user actually changed anything (prevents re-recording pre-filled inputs
+      // when the page is re-entered after navigation).
+      const initialValue = isContentEditable ? (el.innerText || '') : (el.value || '');
+      el._vr_initialValue = initialValue;
 
       captureValue();
       ['input', 'compositionend', 'paste'].forEach((evt) =>
@@ -253,6 +260,15 @@
       const rawValue = this.liveInputValues.get(el) ?? (el.isContentEditable ? el.innerText : el.value);
       if (!rawValue) return;
 
+      // Issue 5: only commit if the value actually changed from what it was at
+      // focus-time. This prevents re-recording pre-filled inputs that the user
+      // merely tabbed through (e.g. after navigating back to a previous page).
+      const initialValue = el._vr_initialValue ?? '';
+      if (rawValue === initialValue) {
+        this.liveInputValues.delete(el);
+        return;
+      }
+
       // If the raw value already IS a variable reference (e.g. pasted "${username}"),
       // keep it verbatim — do not look it up in SessionMemory.
       const VARIABLE_REF_PATTERN = /^\$\{.+\}$/;
@@ -290,6 +306,10 @@
     /**
      * Priority 1: Tab Collection Menu items (`data-corgix-internal="MENU-ITEM"`).
      * Checked first so it takes precedence over navbar/dropdown classification.
+     *
+     * Issue 2: instead of hardcoding "from tab collection menu", resolve the
+     * actual parent menu/dropdown container label so the output accurately
+     * reflects which dropdown the item came from.
      * @returns {Promise<boolean>} true if this event was handled here.
      */
     async _handleTabCollectionMenuClick(e, el) {
@@ -302,14 +322,65 @@
       const menuLabel = (rawText && !TextUtils.isNoisy(rawText)) ? rawText : ElementInspector.resolveLabel(el);
       if (!menuLabel) return false;
 
+      // Resolve the parent dropdown/menu container's label so the output says
+      // "Click on Upload from Actions dropdown." instead of the generic suffix.
+      const parentMenuLabel = this._resolveMenuParentLabel(menuItemEl);
+
       const step = StepFactory.buildInteractionStep(el, 'click', undefined, e.target);
       if (step) {
         step.element.label = menuLabel;
         step.element.context = 'tab_collection_menu';
+        // Store parent label so generateKnowledgeBaseEntry can use it as the suffix.
+        step.element.menuParent = parentMenuLabel;
         step._kb = StepFactory.generateKnowledgeBaseEntry(step);
         await this._recordStep(step);
       }
       return true;
+    }
+
+    /**
+     * Walks up from a MENU-ITEM element to find the label of its parent
+     * dropdown/menu container (aria-label, title, or trigger button text).
+     * Falls back to 'tab collection menu' if nothing is found.
+     * @param {Element} menuItemEl
+     * @returns {string}
+     */
+    _resolveMenuParentLabel(menuItemEl) {
+      // Walk up looking for a container with a meaningful aria-label or title
+      let node = menuItemEl.parentElement;
+      for (let depth = 0; depth < 10 && node && node !== document.body; depth++) {
+        // aria-label on the container itself
+        const ariaLabel = (node.getAttribute?.('aria-label') || '').trim();
+        if (ariaLabel && ariaLabel.toLowerCase() !== 'menu') return ariaLabel;
+
+        // title attribute
+        const title = (node.getAttribute?.('title') || '').trim();
+        if (title) return title;
+
+        // The trigger button that opened this menu (aria-controls or button sibling)
+        if (node.id) {
+          try {
+            const trigger = document.querySelector(`[aria-controls="${CSS.escape(node.id)}"]`);
+            if (trigger) {
+              const trigLabel = TextUtils.clean(
+                trigger.getAttribute('aria-label') || trigger.innerText || trigger.textContent || ''
+              );
+              if (trigLabel && !TextUtils.isNoisy(trigLabel)) return trigLabel;
+            }
+          } catch { /* CSS.escape safety */ }
+        }
+
+        // Button or link preceding sibling whose text looks like a menu title
+        let sib = node.previousElementSibling;
+        for (let s = 0; s < 3 && sib; s++) {
+          const sibText = TextUtils.clean(sib.getAttribute?.('aria-label') || sib.innerText || '');
+          if (sibText && !TextUtils.isNoisy(sibText)) return sibText;
+          sib = sib.previousElementSibling;
+        }
+
+        node = node.parentElement;
+      }
+      return 'tab collection menu';
     }
 
     /**
@@ -343,8 +414,21 @@
 
       step.action = 'select';
       step.element.selectedValue = text;
-      step.dropdownParent =
-        ElementInspector.getDropdownContext(el) || step.dropdownParent || ElementInspector.findNearbyLabel(el) || 'dropdown';
+
+      // Classify the dropdown type for differentiated labeling.
+      // classifyDropdown() returns null for unrecognised containers, in which
+      // case we fall back to the existing getDropdownContext() resolution.
+      const dropdownClass = ElementInspector.classifyDropdown(el);
+      if (dropdownClass) {
+        step.dropdownKind  = dropdownClass.kind;
+        // dropdownLabel holds the resolved display name (field name or named dropdown)
+        step.dropdownLabel = dropdownClass.fieldLabel || dropdownClass.label;
+        step.dropdownParent = step.dropdownLabel || null;
+      } else {
+        step.dropdownParent =
+          ElementInspector.getDropdownContext(el) || step.dropdownParent || ElementInspector.findNearbyLabel(el) || 'dropdown';
+      }
+
       step._kb = StepFactory.generateKnowledgeBaseEntry(step);
       await this._recordStep(step);
       return true;

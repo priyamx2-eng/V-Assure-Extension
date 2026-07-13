@@ -136,10 +136,18 @@
   function resolveAssociatedInputField(calendarContainer) {
     if (!calendarContainer) return { label: 'Date', fieldType: 'Input' };
 
-    // Walk up from the calendar container looking for an input[type="date"]
-    // or an element with aria-haspopup that controls this calendar.
+    // Labels that belong to vault/scope selectors or generic controls — never a date field.
+    const NON_DATE_LABELS = [
+      'select a vault', 'vault', 'search', 'filter', 'scope',
+      'all vaults', 'choose vault',
+    ];
+    const isNonDateLabel = (s) =>
+      NON_DATE_LABELS.some((bad) => (s || '').toLowerCase().includes(bad));
+
+    // Walk up from the calendar container looking for an associated date input.
     let node = calendarContainer.parentElement;
     for (let depth = 0; depth < 8 && node; depth++) {
+      // Priority 1: a visible date-type or date-classed input inside this ancestor
       const input = node.querySelector(
         'input[type="date"], input[type="text"][class*="date"], input[class*="date"]'
       );
@@ -148,22 +156,25 @@
           input.getAttribute('placeholder') ||
           input.getAttribute('aria-label') ||
           'Date';
-        return { label, fieldType: 'Input' };
+        // Only return this if it isn't a known non-date label
+        if (!isNonDateLabel(label)) return { label, fieldType: 'Input' };
       }
 
-      // Also check for a trigger button whose aria-label suggests a date field
+      // Priority 2: the trigger button whose aria-label describes the date field
+      // (e.g. "Expiry Date" but NOT "Select a Vault").
       const trigger = node.querySelector('[aria-haspopup="true"], [aria-expanded]');
       if (trigger) {
         const label = ElementInspector.resolveLabel(trigger) ||
           trigger.getAttribute('aria-label') ||
           trigger.getAttribute('title') ||
-          'Date';
-        if (label && label.toLowerCase() !== 'date') {
+          '';
+        // Accept only if it's a meaningful date-field label (not a vault/scope control).
+        if (label && label.toLowerCase() !== 'date' && !isNonDateLabel(label)) {
           return { label, fieldType: 'Input' };
         }
       }
 
-      // Check preceding sibling elements for date inputs
+      // Priority 3: preceding sibling elements for date inputs
       let sibling = node.previousElementSibling;
       for (let s = 0; s < 3 && sibling; s++) {
         const sibInput = sibling.querySelector(
@@ -173,7 +184,7 @@
           const label = ElementInspector.resolveLabel(sibInput) ||
             sibInput.getAttribute('placeholder') ||
             'Date';
-          return { label, fieldType: 'Input' };
+          if (!isNonDateLabel(label)) return { label, fieldType: 'Input' };
         }
         sibling = sibling.previousElementSibling;
       }

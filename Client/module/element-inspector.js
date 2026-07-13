@@ -443,6 +443,127 @@
     },
 
     /**
+     * Classifies the dropdown type that `el` is inside and resolves the
+     * appropriate label for differentiated KB output generation.
+     *
+     * Priority order (per spec):
+     *  1. aria-label match on the nearest dropdown container / ancestor
+     *     → 'vault' | 'tabcollection' | 'userprofile'
+     *  2. Class-name match
+     *     → 'navbar' | 'userprofile'
+     *  3. role="listbox" ancestor → 'listbox' + owning field label
+     *  4. input/textarea-linked (hasDropdownInput) → 'input-linked' + field label
+     *
+     * @param {Element} el - The option/item that was clicked.
+     * @returns {{ kind: string, label: string|null, fieldLabel: string|null }|null}
+     *   Returns null when `el` is not inside any recognised dropdown container,
+     *   so callers can fall back to the existing getDropdownContext() path.
+     */
+    classifyDropdown(el) {
+      if (!el) return null;
+
+      const container = el.closest(DROPDOWN_CONTAINER_SELECTOR);
+
+      // ── Priority 1: aria-label match ─────────────────────────────────────
+      // Walk from the nearest container upward to cover deeply-nested layouts.
+      let node = container || el;
+      for (let depth = 0; depth < MAX_ANCESTOR_SEARCH_DEPTH && node && node !== document.body; depth++) {
+        const ariaLabel = (node.getAttribute?.('aria-label') || '').toLowerCase();
+        if (ariaLabel.includes('select a vault') || ariaLabel === 'vault selection') {
+          return { kind: 'vault', label: 'Vault Selection Dropdown', fieldLabel: null };
+        }
+        if (ariaLabel.includes('tab collection')) {
+          return { kind: 'tabcollection', label: 'Tab Collection Dropdown', fieldLabel: null };
+        }
+        if (ariaLabel.includes('user profile')) {
+          return { kind: 'userprofile', label: 'User Profile Dropdown', fieldLabel: null };
+        }
+        node = node.parentElement;
+      }
+
+      // ── Priority 2: class-name match ─────────────────────────────────────
+      if (el.closest('[class*="navbar-dropdown-menu"], [class*="navbar-tab-menu"], [class*="vv-navbar-dropdown"]')) {
+        return { kind: 'navbar', label: 'Navbar Dropdown', fieldLabel: null };
+      }
+      if (el.closest('[class*="vv-navbar-userprofile-item"]')) {
+        return { kind: 'userprofile', label: 'User Profile Dropdown', fieldLabel: null };
+      }
+
+      // ── Priority 3: role="listbox" ────────────────────────────────────────
+      const listbox = el.closest('[role="listbox"]');
+      if (listbox) {
+        const fieldLabel = this._resolveListboxOwnerLabel(listbox);
+        return { kind: 'listbox', label: null, fieldLabel: fieldLabel || null };
+      }
+
+      // ── Priority 4: input/textarea-linked dropdown ────────────────────────
+      if (container && this.hasDropdownInput(el)) {
+        const fieldLabel = this._resolveLinkedInputFieldLabel(el, container);
+        return { kind: 'input-linked', label: null, fieldLabel: fieldLabel || null };
+      }
+
+      return null;
+    },
+
+    /**
+     * Resolves the human-readable label of the field that owns `listbox`
+     * (checked in order: aria-labelledby → aria-label → aria-controls trigger → nearby DOM label).
+     * @param {Element} listbox
+     * @returns {string|null}
+     */
+    _resolveListboxOwnerLabel(listbox) {
+      // aria-labelledby on the listbox itself
+      const labelledById = listbox.getAttribute('aria-labelledby');
+      if (labelledById) {
+        const labelEl = document.getElementById(labelledById);
+        if (labelEl) {
+          const text = TextUtils.clean(labelEl.innerText || labelEl.textContent || '');
+          if (text && !TextUtils.isNoisy(text)) return text;
+        }
+      }
+
+      // aria-label directly on the listbox
+      const ownAriaLabel = (listbox.getAttribute('aria-label') || '').trim();
+      if (ownAriaLabel && !TextUtils.isNoisy(ownAriaLabel)) return ownAriaLabel;
+
+      // The trigger element that controls this listbox via aria-controls
+      if (listbox.id) {
+        try {
+          const trigger = document.querySelector(`[aria-controls="${CSS.escape(listbox.id)}"]`);
+          if (trigger) {
+            const text = TextUtils.clean(
+              trigger.getAttribute('aria-label') || trigger.getAttribute('title') || trigger.innerText || ''
+            );
+            if (text && !TextUtils.isNoisy(text)) return text;
+          }
+        } catch { /* CSS.escape safety net */ }
+      }
+
+      // Walk up to find a nearby field label (existing helper)
+      return this.findNearbyLabel(listbox);
+    },
+
+    /**
+     * Resolves the field name for a dropdown that is linked to an input or textarea.
+     * Looks inside `container` for the associated input, then falls back to nearby DOM labels.
+     * @param {Element} el - The clicked item.
+     * @param {Element} container - The dropdown container element.
+     * @returns {string|null}
+     */
+    _resolveLinkedInputFieldLabel(el, container) {
+      // Prefer the label of the input/textarea found inside the container
+      const input = container.querySelector(
+        'input:not([type="hidden"]):not([type="radio"]):not([type="checkbox"]), textarea'
+      );
+      if (input) {
+        const label = this.resolveLabel(input);
+        if (label && !TextUtils.isNoisy(label)) return label;
+      }
+      // Fallback: nearby label relative to the clicked item or the container
+      return this.findNearbyLabel(el) || this.findNearbyLabel(container);
+    },
+
+    /**
      * Walks up from `node` to find the nearest interactive ancestor: a Tab
      * Collection trigger, a generically clickable element, or (as a last
      * resort) any ancestor whose title/aria-label/text mentions "Tab

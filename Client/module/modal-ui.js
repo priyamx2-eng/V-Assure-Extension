@@ -554,19 +554,40 @@
       const tag = (el.tagName || '').toLowerCase();
       const isFormField = ['input', 'textarea', 'select'].includes(tag);
 
-      // Capture the actual value from the element
-      const capturedValue = isFormField
-        ? (el.value || el.innerText || el.textContent || '').trim()
-        : (el.innerText || el.textContent || '').trim().substring(0, 500);
+      // Issue 6: prefer the user's current text selection (if any) over the
+      // full element innerText — avoids capturing whole section content when
+      // the user right-clicks on a specific selected value.
+      const selObj = window.getSelection?.();
+      const selectedText = (selObj?.toString() || '').trim();
 
-      // Source description: use the resolved label so it matches the template
-      // "Fetch the <<source>> value from the page by storing it with the key '<<key>>'"
+      let capturedValue;
+      let sourceEl = el; // element to resolve the field label from
+
+      if (selectedText) {
+        // User selected specific text — use only that
+        capturedValue = selectedText;
+        // Source label should come from the closest labeled ancestor of where
+        // the selection lives, not from `el` which may be a large container.
+        const anchorNode = selObj.anchorNode;
+        const anchorEl = anchorNode?.nodeType === Node.ELEMENT_NODE
+          ? anchorNode
+          : anchorNode?.parentElement;
+        if (anchorEl) sourceEl = anchorEl;
+      } else {
+        // No selection — fall back to the element's own value/text
+        capturedValue = isFormField
+          ? (el.value || el.innerText || el.textContent || '').trim()
+          : (el.innerText || el.textContent || '').trim().substring(0, 500);
+      }
+
+      // Source description: the field/label name from the resolved element,
+      // NOT the captured value itself.
       const sourceDescription =
-        ElementInspector.resolveLabel(el) ||
-        el.getAttribute('aria-label') ||
-        el.getAttribute('title') ||
-        ElementInspector.findNearbyLabel(el) ||
-        el.getAttribute('placeholder') ||
+        ElementInspector.resolveLabel(sourceEl) ||
+        sourceEl.getAttribute?.('aria-label') ||
+        sourceEl.getAttribute?.('title') ||
+        ElementInspector.findNearbyLabel(sourceEl) ||
+        sourceEl.getAttribute?.('placeholder') ||
         (isFormField ? 'Field' : (el.innerText || el.textContent || 'Element').trim().substring(0, 60)) ||
         'Element';
 

@@ -258,16 +258,26 @@
      */
     buildFileUploadStep(filename, section) {
       const { UPLOAD_BASE_PATH } = VR.Constants;
-      const output = `Upload '${UPLOAD_BASE_PATH}${filename}' to the ${section} section.`;
+
+      // Auto-derive a variable name from the filename stem (no extension, slugified).
+      // e.g. "veeva-kb-1783947166937.json" → "veeva_kb_1783947166937"
+      const stem = filename.replace(/\.[^.]+$/, '');  // strip extension
+      const varName = stem
+        .replace(/[^a-zA-Z0-9]+/g, '_')              // non-alphanumeric → underscore
+        .replace(/^_+|_+$/g, '')                      // trim leading/trailing underscores
+        .substring(0, 40)                             // cap length
+        .toLowerCase() || 'uploaded_file';
+
+      const output = `Upload <<${varName}>> to the ${section} section.`;
       const step = {
         timestamp: new Date().toISOString(),
         action: 'upload',
-        element: { type: 'file-upload', label: filename, inputValue: section },
+        element: { type: 'file-upload', label: varName, inputValue: section },
         page: this.currentPageInfo(),
       };
       step._kb = {
         name: `upload_${TextUtils.toSlug(filename, Infinity).replace(/[^a-z0-9]/g, '_')}_veeva`,
-        input: { action: 'upload', label: filename, filename: `${UPLOAD_BASE_PATH}${filename}`, section },
+        input: { action: 'upload', label: varName, filename: `${UPLOAD_BASE_PATH}${filename}`, section },
         output,
       };
       return step;
@@ -455,7 +465,12 @@
     generateKnowledgeBaseEntry(step) {
       const el = step.element;
 
-      if (el.context === 'tab_collection_menu') return this._buildFastPathEntry(step, 'tabmenu', 'menu', 'from tab collection menu');
+      // Issue 2: use the actual parent dropdown/menu label resolved by the recorder
+      // instead of the generic hardcoded suffix.
+      if (el.context === 'tab_collection_menu') {
+        const parentSuffix = `from ${el.menuParent || 'tab collection menu'}`;
+        return this._buildFastPathEntry(step, 'tabmenu', 'menu', parentSuffix);
+      }
       if (el.context === 'navbar') return this._buildFastPathEntry(step, 'navbar', 'navbar', 'from navbar');
 
       const label = el.label || el.placeholder || el.type;
@@ -503,7 +518,10 @@
       }
       if (action === 'select') {
         input.selectedText = el.selectedValue || el.inputValue || '<<value>>';
-        if (step.dropdownParent) input.dropdownLabel = step.dropdownParent;
+        // Persist classification metadata for downstream consumers (popup fallback, backend)
+        if (step.dropdownKind)  input.dropdownKind  = step.dropdownKind;
+        if (step.dropdownLabel) input.dropdownLabel = step.dropdownLabel;
+        else if (step.dropdownParent) input.dropdownLabel = step.dropdownParent;
         if (el.hasInput) input.hasInput = true;
       }
       if (action === 'click' && step.dropdownParent) {
@@ -539,10 +557,36 @@
       }
 
       if (action === 'select') {
-        // Template 9: "Select '<value>' from the <field_name> Dropdown field."
         const selectedValue = el.selectedValue || el.inputValue || 'value';
-        const parentContext = step.dropdownParent || el.label || 'dropdown';
+        const kind = step.dropdownKind;
 
+        // ── Types 1-4: named dropdowns (navbar, vault, tabcollection, userprofile) ──
+        // Template: Select '<value>' from the '<dropdown_name>' dropdown
+        if (kind === 'navbar' || kind === 'vault' || kind === 'tabcollection' || kind === 'userprofile') {
+          const dropdownName = step.dropdownLabel || step.dropdownParent || el.label || 'dropdown';
+          input.label = dropdownName;
+          return `Select '${selectedValue}' from the '${dropdownName}' dropdown`;
+        }
+
+        // ── Type 5: generic listbox under a field ─────────────────────────────────
+        // Template: Select '<value>' from <field_name> dropdown
+        if (kind === 'listbox') {
+          const fieldLabel = step.dropdownLabel || step.dropdownParent || el.label || 'field';
+          input.label = fieldLabel;
+          return `Select '${selectedValue}' from ${fieldLabel} dropdown`;
+        }
+
+        // ── Type 6: input/textarea-linked selection ───────────────────────────────
+        // Template: Select '<value>' from the <field_name> field
+        if (kind === 'input-linked') {
+          const fieldLabel = step.dropdownLabel || step.dropdownParent || el.label || 'field';
+          input.label = fieldLabel;
+          return `Select '${selectedValue}' from the ${fieldLabel} field`;
+        }
+
+        // ── Legacy fallback (existing behaviour — no dropdownKind) ────────────────
+        // Template 9: "Select '<value>' from the <field_name> Dropdown field."
+        const parentContext = step.dropdownParent || el.label || 'dropdown';
         if (parentContext === 'Tab Collections' || parentContext === 'User Profile') {
           input.label = parentContext;
         }
