@@ -582,14 +582,17 @@
 
       // Source description: the field/label name from the resolved element,
       // NOT the captured value itself.
-      const sourceDescription =
+      let sourceDescription =
         ElementInspector.resolveLabel(sourceEl) ||
         sourceEl.getAttribute?.('aria-label') ||
         sourceEl.getAttribute?.('title') ||
         ElementInspector.findNearbyLabel(sourceEl) ||
         sourceEl.getAttribute?.('placeholder') ||
-        (isFormField ? 'Field' : (el.innerText || el.textContent || 'Element').trim().substring(0, 60)) ||
-        'Element';
+        (isFormField ? 'Field' : 'Element');
+
+      if (sourceDescription === capturedValue || sourceDescription === (el.innerText || el.textContent || '').trim().substring(0, 60)) {
+         sourceDescription = ElementInspector.findNearbyLabel(sourceEl) || 'label';
+      }
 
       const container = document.createElement('div');
       container.style.cssText = 'display:flex;flex-direction:column;gap:14px;';

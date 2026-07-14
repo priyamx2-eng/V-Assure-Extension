@@ -11,7 +11,7 @@
   const VR = window.VeevaRecorder;
   const TextUtils = VR.TextUtils;
   const ElementInspector = VR.ElementInspector;
-  const { ELEMENT_TYPE_DISPLAY_NAMES, ELEMENT_TYPE_KB_LABELS, GENERIC_LABEL_BLOCKLIST } = VR.Constants;
+  const { ELEMENT_TYPE_DISPLAY_NAMES, ELEMENT_TYPE_KB_LABELS, GENERIC_LABEL_BLOCKLIST, ELLIPSIS_ICON_DATA_ATTR } = VR.Constants;
 
   const StepFactory = {
     /** Builds a `{ url, title }` snapshot of the current page. */
@@ -100,7 +100,7 @@
       step._kb = {
         name: `store_ui_${TextUtils.toSlug(varName, Infinity).replace(/[^a-z0-9]/g, '_')}_veeva`,
         input: { action: 'memory_store', label: varName, value, sourceDescription },
-        output: `Fetch the ${sourceDescription} value from the page by storing it with the key '${varName}'.`,
+        output: `Fetch the ${sourceDescription} value from the page by storing it with the key '${varName}'`,
       };
       return step;
     },
@@ -468,7 +468,10 @@
       // Issue 2: use the actual parent dropdown/menu label resolved by the recorder
       // instead of the generic hardcoded suffix.
       if (el.context === 'tab_collection_menu') {
-        const parentSuffix = `from ${el.menuParent || 'tab collection menu'}`;
+        const parentName = el.menuParent || 'tab collection menu';
+        const parentSuffix = parentName === 'tab collection menu'
+          ? `from ${parentName}`
+          : `from ${parentName}${parentName.toLowerCase().includes('dropdown') ? '' : ' dropdown'}`;
         return this._buildFastPathEntry(step, 'tabmenu', 'menu', parentSuffix);
       }
       if (el.context === 'navbar') return this._buildFastPathEntry(step, 'navbar', 'navbar', 'from navbar');
@@ -519,7 +522,7 @@
       if (action === 'select') {
         input.selectedText = el.selectedValue || el.inputValue || '<<value>>';
         // Persist classification metadata for downstream consumers (popup fallback, backend)
-        if (step.dropdownKind)  input.dropdownKind  = step.dropdownKind;
+        if (step.dropdownKind) input.dropdownKind = step.dropdownKind;
         if (step.dropdownLabel) input.dropdownLabel = step.dropdownLabel;
         else if (step.dropdownParent) input.dropdownLabel = step.dropdownParent;
         if (el.hasInput) input.hasInput = true;
@@ -529,6 +532,12 @@
       }
       if (step.identifiers?.id) input.elementId = step.identifiers.id;
       if (step.identifiers?.ariaLabel) input.ariaLabel = step.identifiers.ariaLabel;
+      if (step.identifiers?.className && step.identifiers.className.includes('binoculars')) {
+        input.macro = true;
+      }
+      if (step.identifiers?.veevaData?.['data-icon'] === ELLIPSIS_ICON_DATA_ATTR || step.element?.dataIcon === ELLIPSIS_ICON_DATA_ATTR) {
+        input.macro = true;
+      }
 
       return input;
     },
@@ -540,20 +549,55 @@
       const kbType = ELEMENT_TYPE_KB_LABELS[el.type] || humanType || 'Element';
 
       if (action === 'click') {
+        // ── Hardcoded icon overrides ─────────────────────────────────────────
+        // Binoculars icon → fixed output regardless of label resolution
+        if (step.identifiers?.className && step.identifiers.className.includes('binoculars')) {
+          return `Click on the Binoculars icon in the 'Choose document type' field.`;
+        }
+        // Three-dot / ellipsis icon → fixed output
+        if (ElementInspector.isEllipsisIcon && (
+          (step.identifiers?.veevaData?.['data-icon'] === ELLIPSIS_ICON_DATA_ATTR) ||
+          (step.element?.dataIcon === ELLIPSIS_ICON_DATA_ATTR)
+        )) {
+          return `Click on three dot icon.`;
+        }
+
+        // ── Radio button ────────────────────────────────────────────────────
+        // Format: "Click on <label> <yes/no> radio button."
+        if (el.type === 'radio' || el.radioValue !== undefined) {
+          const radioLabel = el.label || 'option';
+          const yesNo = el.radioValue === 'yes' ? 'yes' : 'no';
+          return `Click on ${radioLabel} ${yesNo} radio button.`;
+        }
+
+        // Avoid adding ' Button' to elements that aren't actually buttons or links,
+        // especially for long generic items like filenames or version tags.
+        let suffix = kbType === 'Element' ? '' : ` ${kbType}`;
+        if (kbType === 'Button' && el.tag !== 'button' && el.tag !== 'a') {
+          suffix = '';
+        }
+
         // Template 5:
-        //   No section context  → "Click Save Button."
+        //   No section context  → "Click Save Button"
         //   With section context → "Click on Save Button under Study Countries Section."
         return step.dropdownParent
-          ? `Click on ${label} ${kbType} under ${step.dropdownParent}.`
-          : `Click ${label} ${kbType}.`;
+          ? `Click on ${label}${suffix} under ${step.dropdownParent} Section.`.replace(" Section Section.", " Section.")
+          : `Click ${label}${suffix}`.trim();
       }
 
       if (action === 'enter') {
-        // Template 4: "Enter '<value>' in the <field_name> <Input|TextArea> Field."
-        const fieldKbType = el.tag === 'textarea' ? 'TextArea' : 'Input';
-        const value = el.inputValue || '<<value>>';
+        // Template 4: "Enter '<value>' in the <field_name> <field_type> field."
+        const fieldKbType = el.tag === 'textarea' ? 'textarea' : 'Input';
+        let value = el.inputValue || '<<value>>';
+
+        // Strip ${} for the output sentence so it says 'Document' instead of '${Document}'
+        const varMatch = value.match(/^\$\{([^}]+)\}$/);
+        if (varMatch) {
+          value = varMatch[1];
+        }
+
         const fieldLabel = el.label || el.placeholder || 'input';
-        return `Enter '${value}' in the ${fieldLabel} ${fieldKbType} Field.`;
+        return `Enter '${value}' in the ${fieldLabel} ${fieldKbType} field.`;
       }
 
       if (action === 'select') {
@@ -561,19 +605,30 @@
         const kind = step.dropdownKind;
 
         // ── Types 1-4: named dropdowns (navbar, vault, tabcollection, userprofile) ──
-        // Template: Select '<value>' from the '<dropdown_name>' dropdown
-        if (kind === 'navbar' || kind === 'vault' || kind === 'tabcollection' || kind === 'userprofile') {
+        if (kind === 'vault') {
+          return `Select '${selectedValue}' from select a vault dropdown`;
+        }
+        if (kind === 'tabcollection') {
+          return `Select '${selectedValue}' from Tab Collection Dropdown`;
+        }
+        if (kind === 'userprofile') {
+          return `Select '${selectedValue}' from User Profile Dropdown`;
+        }
+        if (kind === 'navbar_link') {
+          return `Select '${selectedValue}' from navbar dropdown`;
+        }
+        if (kind === 'navbar') {
           const dropdownName = step.dropdownLabel || step.dropdownParent || el.label || 'dropdown';
           input.label = dropdownName;
           return `Select '${selectedValue}' from the '${dropdownName}' dropdown`;
         }
 
         // ── Type 5: generic listbox under a field ─────────────────────────────────
-        // Template: Select '<value>' from <field_name> dropdown
+        // Template: Select '<value>' from the <field_name> Dropdown field.
         if (kind === 'listbox') {
           const fieldLabel = step.dropdownLabel || step.dropdownParent || el.label || 'field';
           input.label = fieldLabel;
-          return `Select '${selectedValue}' from ${fieldLabel} dropdown`;
+          return `Select '${selectedValue}' from the ${fieldLabel} Dropdown field.`;
         }
 
         // ── Type 6: input/textarea-linked selection ───────────────────────────────
@@ -584,14 +639,13 @@
           return `Select '${selectedValue}' from the ${fieldLabel} field`;
         }
 
-        // ── Legacy fallback (existing behaviour — no dropdownKind) ────────────────
+        // ── Legacy fallback (Template 9 standard fallback) ────────────────
         // Template 9: "Select '<value>' from the <field_name> Dropdown field."
         const parentContext = step.dropdownParent || el.label || 'dropdown';
         if (parentContext === 'Tab Collections' || parentContext === 'User Profile') {
           input.label = parentContext;
         }
         if (el.hasInput) {
-          // Searchable dropdown — user types then selects
           return `Enter '${selectedValue}' and select '${selectedValue}' from the ${parentContext} Dropdown field.`;
         }
         return `Select '${selectedValue}' from the ${parentContext} Dropdown field.`;

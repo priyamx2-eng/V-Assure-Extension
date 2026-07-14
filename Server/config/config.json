@@ -166,78 +166,95 @@
             "",
             "STANDARD STEP TEMPLATES (use EXACTLY these formats):",
             "",
-            "T1 — Store value from page:",
-            "  Fetch the <source_label> value from the page by storing it with the key '<variable_name>'.",
-            "  Example: Fetch the Study Number value from the page by storing it with the key 'Study A'.",
+            "1. Store Dynamic Values:",
+            "  Fetch the <source_label> value from the page by storing it with the key '<variable_name>'",
+            "  Example: Fetch the Study Number value from the page by storing it with the key 'Study A'",
             "",
-            "T2 — Fetch value from memory:",
-            "  Fetch the '<variable_name>' value from the memory.",
-            "  Example: Fetch the 'Study A' value from the memory.",
+            "2. Reuse Variable Values:",
+            "  Fetch the '<variable_name>' value from the memory",
+            "  Enter the fetched value in the <field_name> Input field.",
             "",
-            "T4 — Enter value in field:",
-            "  Enter '<value>' in the <field_name> <Input|TextArea> Field.",
-            "  Examples: Enter '132324' in the Title Input Field.",
-            "            Enter '132324' in the Description TextArea Field.",
+            "3. Upload a Local Document:",
+            "  Upload '<file_path>' to the <upload_section> section.",
+            "  Example: Upload 'upload-testdata-docs/Testing.docx' to the Upload Files section.",
             "",
-            "T5 — Click element:",
-            "  No section: Click <Label> <Type>.",
-            "  With section: Click on <Label> <Type> under <Section>.",
-            "  Examples: Click Save Button.",
-            "             Click on Save Button under Study Countries Section.",
+            "4. Enter a Value in a Field:",
+            "  Enter '<value>' in the <field_name> <field_type> field.",
+            "  Example: Enter '132324' in the Title Input Field.",
             "",
-            "T7 — Verify element:",
-            "  Verify that the <label> is displayed.",
+            "5. Click an Element:",
+            "  No section: Click <UI_element_name>",
+            "  With section: Click on <UI_element_name> under <section_name> Section.",
+            "  Example: Click Save Button",
+            "",
+            "6. Create Records via API:",
+            "  Create a <Object/Document> Record using Veeva Vault API using value <<json_object>>",
+            "  Store the <generated_value_name> value in the memory with the key '<variable_name>'.",
+            "",
+            "7. Verify an Element:",
+            "  Verify that the <source> is displayed.",
             "  Example: Verify that the TMF Viewer is displayed.",
             "",
-            "T8 — Screenshot:",
-            "  Capture Page Screenshot.",
+            "8. Capture a Screenshot:",
+            "  Capture <page/section> screenshot.",
+            "  Example: Capture Page Screenshot",
             "",
-            "T9 — Select dropdown:",
-            "  Select '<value>' from the <field_name> Dropdown field.",
-            "  Example: Select 'Basics' from the Organization Dropdown field.",
+            "9. Select a Dropdown Value:",
+            "  Named navbar dropdowns (types 1–4): Select '<value>' from the '<dropdown_name>' dropdown",
+            "  Generic listbox-under-field (type 5): Select '<value>' from <field_name> dropdown",
+            "  Input/Textarea-linked select (type 6): Select '<value>' from the <field_name> field",
+            "  Fallback: Select '<value>' from the <field_name> Dropdown field.",
             "",
-            "T12 — Generate dynamic username/identifier (with affix):",
-            "  Generate a <N> digit <type> username with suffix '<suffix>' by storing it with the key \"<var>\".",
-            "  Enter the generated username in the <field_name> <Input|TextArea> Field.",
-            "  Example: Generate a 8 digit alphanumeric username with suffix 'last_' by storing it with the key \"random_user\".",
-            "           Enter the generated username in the Last Name Input Field.",
+            "10. Clear a Field:",
+            "  Clear <field_name> <field_type> field",
+            "  Example: Clear Study Country Input Field.",
             "",
-            "T13 — Generate long string (no affix):",
-            "  Create a random <N> characters string by storing it with the key \"<var>\".",
-            "  Enter the created string in the <field_name> textarea field.",
+            "11. Press a Keyboard Key:",
+            "  Click <button_name> key",
+            "  Example: Click Enter Key.",
             "",
-            "T14 — Navigate back:",
-            "  Navigate Back.",
+            "12. Generate a Random Dynamic Value:",
+            "  Generate a <length> digit <string_type> username with suffix '<suffix_if_required>' by storing it with the key \"<variable_name>\"",
+            "  Enter the generated username in the <field_name> <field_type> Field.",
             "",
-            "T16 — Reload page:",
-            "  Reload Page.",
+            "13. Generate and Enter a Long String:",
+            "  Create a random <length> characters string by storing it with the key \"<variable_name>\".",
+            "  Enter the created string in the <field_name> textarea field",
+            "",
+            "14. Navigate Back:",
+            "  Navigate Back",
+            "",
+            "15. Generate and Enter a Date:",
+            "  Generate <offset> <timezone> date in <dateFormat> format by storing it with the Key \"<variable_name>\"",
+            "  Enter the generated date in the <field_name> <field_type> Field.",
+            "",
+            "16. Reload the Page:",
+            "  Reload Page",
             "",
             "VALUE RULES:",
-            "- Static values go in single quotes: Enter '132324' in the Title Input Field.",
-            "- Variable keys go in double quotes or with the key syntax: storing it with the key \"var_name\".",
+            "- Static values go in single quotes: Enter '132324'",
+            "- Variable keys go in single or double quotes based on the template.",
             "- Do NOT wrap values in << >> for enter/click/select actions.",
             "- Only use << >> for JSON object placeholders in API steps.",
             "",
             "MEMORY RULES:",
-            "- Store from UI: Fetch the <source> value from the page by storing it with the key '<key>'.",
-            "- Fetch from memory: Fetch the '<key>' value from the memory.",
             "- Keep key names exactly as provided."
         ],
         "step_patterns": {
             "memory_store_ui": [
-                "Fetch the {source} value from the page by storing it with the key '{key}'."
+                "Fetch the {source} value from the page by storing it with the key '{key}'"
             ],
             "memory_fetch": [
-                "Fetch the '{key}' value from the memory."
+                "Fetch the '{key}' value from the memory"
             ],
             "input_field": [
-                "Enter '{value}' in the {label} Input Field."
+                "Enter '{value}' in the {label} {field_type} field."
             ],
             "input_with_value": [
-                "Enter '{value}' in the {label} Input Field."
+                "Enter '{value}' in the {label} {field_type} field."
             ],
             "textarea_field": [
-                "Enter '{value}' in the {label} TextArea Field."
+                "Enter '{value}' in the {label} {field_type} field."
             ],
             "dropdown_select": [
                 "Select '{option}' from the {label} Dropdown field."
@@ -246,16 +263,16 @@
                 "Enter '{value}' and select '{value}' from the {label} Dropdown field."
             ],
             "navigate_to": [
-                "Navigate to {label}."
+                "Navigate to {label}"
             ],
             "navigate_back": [
-                "Navigate Back."
+                "Navigate Back"
             ],
             "reload_page": [
-                "Reload Page."
+                "Reload Page"
             ],
             "button_click": [
-                "Click {label} Button."
+                "Click {label}"
             ],
             "button_click_with_section": [
                 "Click on {label} Button under {section}."

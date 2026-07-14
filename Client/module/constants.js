@@ -157,6 +157,12 @@
   /** Separator placed between a prefix/suffix and the 8-digit number. */
   const DYNAMIC_VALUE_SEPARATOR = '_';
 
+  /** data-icon attribute value that identifies the three-dot / ellipsis icon. */
+  const ELLIPSIS_ICON_DATA_ATTR = 'ellipsis-h';
+
+  /** Substring matched against className to identify the binoculars icon. */
+  const BINOCULARS_ICON_CLASS_PATTERN = 'binoculars';
+
   // ── File Upload Capture constants ─────────────────────────────────────────
 
   /** DOM id of the file-list container observed for completed uploads. */
@@ -241,6 +247,8 @@
     OWN_UI_IDS,
     SESSION_MEMORY_STORAGE_KEY,
     DYNAMIC_VALUE_SEPARATOR,
+    ELLIPSIS_ICON_DATA_ATTR,
+    BINOCULARS_ICON_CLASS_PATTERN,
     VARIABLE_SYNTAX,
     CONTEXT_MENU_ACTION_IDS,
     UPLOAD_FILE_LIST_ID,

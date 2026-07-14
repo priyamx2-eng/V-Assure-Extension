@@ -576,20 +576,34 @@ def try_template_generation(
 
         # ── T14: Navigate Back ──────────────────────────────────────────────
         if action in ("navigate", "navigate_back") and label.lower() in ("navigate back", "back"):
-            return "Navigate Back."
+            return "Navigate Back"
 
         # ── T16: Reload Page ────────────────────────────────────────────────
         if action in ("navigate", "reload") and label.lower() in ("reload page", "reload", "refresh"):
-            return "Reload Page."
+            return "Reload Page"
 
         # ── T8: Screenshot ──────────────────────────────────────────────────
         if action == "screenshot":
-            return "Capture Page Screenshot."
+            return "Capture Page Screenshot"
+
+        # ── T3: Upload ──────────────────────────────────────────────────────
+        if action == "upload":
+            section = getattr(inp, "dropdownParent", None) or getattr(inp, "context", "Upload Files")
+            return f"Upload '{value}' to the {section} section."
+
+        # ── T10: Clear ──────────────────────────────────────────────────────
+        if action == "clear":
+            field_type = "TextArea" if getattr(inp, "tag", "") == "textarea" else "Input"
+            return f"Clear {label} {field_type} field"
+
+        # ── T11: Keyboard Key ────────────────────────────────────────────────
+        if action == "keyboard_key" or action == "keydown":
+            return f"Click {label} key"
 
         # ── T2: Memory Fetch ────────────────────────────────────────────────
         if action == "memory_fetch":
             key = label
-            return f"Fetch the '{key}' value from the memory."
+            return f"Fetch the '{key}' value from the memory"
 
         # ── T1: Memory Store (from UI / page) ───────────────────────────────
         if action == "memory_store":
@@ -598,7 +612,8 @@ def try_template_generation(
             if entry.output:
                 return entry.output
             # Fallback: generic store sentence
-            return f"Store the <<{value or 'value'}>> in the memory with the key <<{label}>>."
+            source_label = getattr(inp, "sourceLabel", "value")
+            return f"Fetch the {source_label} value from the page by storing it with the key '{label}'"
 
         # ── T7: Validation / Verify ─────────────────────────────────────────
         if action in ("validation", "customevalidation", "elementpresence"):
@@ -614,24 +629,45 @@ def try_template_generation(
 
         # ── T4: Enter / Input ───────────────────────────────────────────────
         if action in ("enter", "input", "type") and value:
-            field_type = "TextArea" if getattr(inp, "tag", "") == "textarea" else "Input"
-            return f"Enter '{value}' in the {label} {field_type} Field."
+            field_type = "textarea" if getattr(inp, "tag", "") == "textarea" else "Input"
+            return f"Enter '{value}' in the {label} {field_type} field."
 
         # ── T9: Dropdown Select ──────────────────────────────────────────────
         if action == "select" and selected:
+            kind = getattr(inp, "dropdownKind", None)
             parent = getattr(inp, "dropdownLabel", None) or label
-            if getattr(inp, "hasInput", False):
-                return f"Enter '{selected}' and select '{selected}' from the {parent} Dropdown field."
+            
+            if kind == "vault":
+                return f"Select '{selected}' from select a vault dropdown"
+            elif kind == "tabcollection":
+                return f"Select '{selected}' from Tab Collection Dropdown"
+            elif kind == "userprofile":
+                return f"Select '{selected}' from User Profile Dropdown"
+            elif kind == "navbar_link":
+                return f"Select '{selected}' from navbar dropdown"
+            elif kind == "navbar":
+                return f"Select '{selected}' from the '{parent}' dropdown"
+            elif kind == "listbox":
+                return f"Select '{selected}' from the {parent} Dropdown field."
+            elif kind == "input-linked":
+                return f"Select '{selected}' from the {parent} field"
+                
             return f"Select '{selected}' from the {parent} Dropdown field."
 
         # ── T5: Click ────────────────────────────────────────────────────────
         if action == "click":
+            # If the frontend explicitly marks this as a macro step, trust its output entirely
+            if getattr(inp, "macro", False) and entry.output:
+                return entry.output
+                
+            dropdown_parent = getattr(inp, "dropdownLabel", None) or getattr(inp, "section", None)
             el_type = ELEMENT_TYPE_NAMES.get(getattr(inp, "elementType", ""), "")
-            dropdown_parent = getattr(inp, "dropdownLabel", None)
+            
             if dropdown_parent:
-                return f"Click on {label} {el_type} under {dropdown_parent}.".replace("  ", " ")
+                return f"Click on {label} {el_type} under {dropdown_parent} Section.".replace("  ", " ").replace(" Section Section.", " Section.")
             if el_type:
-                return f"Click {label} {el_type}."
+                return f"Click {label} {el_type}".strip()
+            return f"Click {label}"
             template = get_dynamic_template(action="click", template_key="button_click")
             if template:
                 return template.format(label=label)
@@ -692,10 +728,10 @@ async def generate_single_step(
     # Action-based fast paths — these actions ALWAYS use a fixed template;
     # sending them to the LLM would only risk hallucination or reformatting.
     _ACTION_FAST_PATHS = {
-        "screenshot":       "Capture Page Screenshot.",
-        "navigate_back":    "Navigate Back.",
-        "reload":           "Reload Page.",
-        "reload_page":      "Reload Page.",
+        "screenshot":       "Capture Page Screenshot",
+        "navigate_back":    "Navigate Back",
+        "reload":           "Reload Page",
+        "reload_page":      "Reload Page",
     }
     if action_lower in _ACTION_FAST_PATHS:
         fast_output = _ACTION_FAST_PATHS[action_lower]
@@ -710,7 +746,7 @@ async def generate_single_step(
 
     # Memory fetch: always deterministic from the key name
     if action_lower == "memory_fetch":
-        fast_output = sanitize_output(f"Fetch the '{inp.label}' value from the memory.")
+        fast_output = sanitize_output(f"Fetch the '{inp.label}' value from the memory")
         logger.info("[FAST-PATH] memory_fetch | label=%r | output=%r", inp.label, fast_output)
         return StepResult(
             step=1, name=entry.name, original_output=entry.output,

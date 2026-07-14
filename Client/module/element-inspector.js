@@ -19,6 +19,8 @@
     CLICKABLE_SELECTOR,
     MAX_ANCESTOR_SEARCH_DEPTH,
     MAX_LABEL_LENGTH,
+    ELLIPSIS_ICON_DATA_ATTR,
+    BINOCULARS_ICON_CLASS_PATTERN,
   } = VR.Constants;
 
   const ElementInspector = {
@@ -75,6 +77,11 @@
         const parentClassName = typeof el.parentElement?.className === 'string' ? el.parentElement.className : '';
         if (parentClassName.match(/\b(nav|menu|toolbar|tabs|actions|controls)\b/i)) return 'button';
       }
+
+      // Elements with data-icon are interactive icon triggers (three-dot, binoculars, etc.)
+      // and must be classifiable so they aren't silently dropped.
+      if (el.getAttribute('data-icon') || el.querySelector?.('[data-icon]')) return 'button';
+      if (className.includes(BINOCULARS_ICON_CLASS_PATTERN)) return 'button';
 
       return null;
     },
@@ -296,12 +303,16 @@
       if (el.id) identifiers.id = el.id;
       if (el.name) identifiers.name = el.name;
 
+      if (typeof el.className === 'string' && el.className.trim()) {
+        identifiers.className = el.className.trim();
+      }
+
       const ariaLabel = el.getAttribute('aria-label');
       if (ariaLabel) identifiers.ariaLabel = ariaLabel;
 
       const veevaAttributes = {};
       for (const attr of el.attributes) {
-        if (/^(data-vv|data-vault|data-action|data-object|data-type|data-id|data-test)/.test(attr.name)) {
+        if (/^(data-vv|data-vault|data-action|data-object|data-type|data-id|data-test|data-icon|data-corgix)/.test(attr.name)) {
           veevaAttributes[attr.name] = attr.value;
         }
       }
@@ -419,6 +430,44 @@
     },
 
     /**
+     * True if `el` is (or contains) the three-dot / ellipsis icon
+     * (`data-icon="ellipsis-h"`).
+     */
+    isEllipsisIcon(el) {
+      if (!el) return false;
+      if (el.getAttribute?.('data-icon') === ELLIPSIS_ICON_DATA_ATTR) return true;
+      if (el.querySelector?.(`[data-icon="${ELLIPSIS_ICON_DATA_ATTR}"]`)) return true;
+      // Walk up a few levels — the click target may be a child of the icon container
+      let node = el.parentElement;
+      for (let depth = 0; depth < 3 && node && node !== document.body; depth++) {
+        if (node.getAttribute?.('data-icon') === ELLIPSIS_ICON_DATA_ATTR) return true;
+        if (node.querySelector?.(`[data-icon="${ELLIPSIS_ICON_DATA_ATTR}"]`)) return true;
+        node = node.parentElement;
+      }
+      return false;
+    },
+
+    /**
+     * True if `el` is (or contains) the binoculars icon
+     * (identified by a class name containing the binoculars pattern).
+     */
+    isBinocularsIcon(el) {
+      if (!el) return false;
+      const className = typeof el.className === 'string' ? el.className : '';
+      if (className.includes(BINOCULARS_ICON_CLASS_PATTERN)) return true;
+      if (el.querySelector?.(`[class*="${BINOCULARS_ICON_CLASS_PATTERN}"]`)) return true;
+      // Walk up a few levels
+      let node = el.parentElement;
+      for (let depth = 0; depth < 3 && node && node !== document.body; depth++) {
+        const nodeClass = typeof node.className === 'string' ? node.className : '';
+        if (nodeClass.includes(BINOCULARS_ICON_CLASS_PATTERN)) return true;
+        if (node.querySelector?.(`[class*="${BINOCULARS_ICON_CLASS_PATTERN}"]`)) return true;
+        node = node.parentElement;
+      }
+      return false;
+    },
+
+    /**
      * True if `el` sits inside a standard dropdown/listbox/menu, or inside a
      * Tab Collection container without itself being the trigger button.
      * Tab Collection Menu items and navbar items are excluded first, since
@@ -482,6 +531,9 @@
       }
 
       // ── Priority 2: class-name match ─────────────────────────────────────
+      if (el.closest('.vv-navbar-link') || el.closest('.vv-navbar-item')) {
+        return { kind: 'navbar_link', label: 'navbar dropdown', fieldLabel: null };
+      }
       if (el.closest('[class*="navbar-dropdown-menu"], [class*="navbar-tab-menu"], [class*="vv-navbar-dropdown"]')) {
         return { kind: 'navbar', label: 'Navbar Dropdown', fieldLabel: null };
       }
@@ -489,10 +541,12 @@
         return { kind: 'userprofile', label: 'User Profile Dropdown', fieldLabel: null };
       }
 
-      // ── Priority 3: role="listbox" ────────────────────────────────────────
-      const listbox = el.closest('[role="listbox"]');
+      // ── Priority 3: role="listbox" or native <select> ──────────────────────
+      const listbox = el.closest('[role="listbox"]') || el.closest('select') || (el.tagName?.toLowerCase() === 'select' ? el : null);
       if (listbox) {
-        const fieldLabel = this._resolveListboxOwnerLabel(listbox);
+        const fieldLabel = listbox.tagName?.toLowerCase() === 'select'
+          ? this.resolveLabel(listbox)
+          : this._resolveListboxOwnerLabel(listbox);
         return { kind: 'listbox', label: null, fieldLabel: fieldLabel || null };
       }
 
@@ -500,6 +554,23 @@
       if (container && this.hasDropdownInput(el)) {
         const fieldLabel = this._resolveLinkedInputFieldLabel(el, container);
         return { kind: 'input-linked', label: null, fieldLabel: fieldLabel || null };
+      }
+
+      // ── Priority 5: Expanded/hidden state elements ────────────────────────
+      let stateNode = el;
+      for (let depth = 0; depth < MAX_ANCESTOR_SEARCH_DEPTH && stateNode && stateNode !== document.body; depth++) {
+        if (stateNode.hasAttribute('aria-expanded') || stateNode.hasAttribute('aria-hidden')) {
+           const ownLabel = 
+             stateNode.getAttribute('aria-label') || 
+             this._resolveLabelForId(stateNode) || 
+             this._resolveAriaLabelledBy(stateNode) || 
+             stateNode.getAttribute('title');
+             
+           if (ownLabel && !TextUtils.isNoisy(ownLabel)) {
+             return { kind: 'listbox', label: null, fieldLabel: TextUtils.clean(ownLabel) };
+           }
+        }
+        stateNode = stateNode.parentElement;
       }
 
       return null;

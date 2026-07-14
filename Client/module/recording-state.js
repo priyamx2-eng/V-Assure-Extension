@@ -86,6 +86,9 @@
       const last = this.steps[this.steps.length - 1];
       if (!last) return false;
 
+      // Radio button re-selection must always be captured (spec §5).
+      if (step.element?.type === 'radio' || step.element?.radioValue !== undefined) return false;
+
       const elapsedMs = new Date(step.timestamp) - new Date(last.timestamp);
       const sameActionAndLabel = last.action === step.action && last.element.label === step.element.label;
       if (elapsedMs >= DUPLICATE_STEP_WINDOW_MS || !sameActionAndLabel) return false;

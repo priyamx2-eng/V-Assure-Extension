@@ -146,7 +146,6 @@
         'select file',
         'browse files',
         'attach file',
-        'choose document type',   // Issue 3: suppress "Choose document type" button clicks
       ];
       const title = (el.getAttribute?.('title') || '').toLowerCase();
       const ariaLabel = (el.getAttribute?.('aria-label') || '').toLowerCase();
@@ -194,6 +193,20 @@
     /** Records a step (if successfully built) and shows a toast for it. */
     async _recordStep(step) {
       if (!step) return;
+
+      // ── Rule 6: Sequence/Continue Rule ───────────────────────────────────
+      // Suppress 'Continue' clicks if an action occurred immediately prior.
+      if (step.action === 'click' && step.element && (step.element.label || '').toLowerCase() === 'continue') {
+        const lastStep = this.state.steps[this.state.steps.length - 1];
+        if (lastStep) {
+          const elapsedMs = new Date(step.timestamp) - new Date(lastStep.timestamp);
+          if (elapsedMs < 10000) {
+            // Drop "Continue" since the prior step functionally captures it.
+            return;
+          }
+        }
+      }
+
       const added = await this.state.addStep(step);
       if (added) this.toast.show(added);
     }
@@ -282,8 +295,12 @@
 
     /**
      * Handles click/mousedown events, applying classification priority:
-     * checkbox/radio toggle > Tab Collection Menu item > Navbar item >
-     * standard dropdown selection > plain click.
+     * hardcoded icon overrides > checkbox/radio toggle > Tab Collection Menu
+     * item > Navbar item > standard dropdown selection > plain click.
+     *
+     * Mousedown is ONLY used for checkbox/radio (to detect the click);
+     * all other elements ignore mousedown entirely to prevent duplicate
+     * step capture (both mousedown and click fire for a single user action).
      */
     async _handleClickLike(e, el, tag, isFormElement) {
       if (isFormElement && tag !== 'select') {
@@ -291,11 +308,68 @@
         return;
       }
 
+      // ── Checkbox / Radio ────────────────────────────────────────────────
       if (tag === 'input' && ['checkbox', 'radio'].includes(el.type)) {
         if (e.type === 'mousedown') return; // Only record on the resulting click.
+
+        if (el.type === 'radio') {
+          // Radio button: derive yes/no from value attribute ("true" → yes, "false" → no).
+          // Also support data-corgix-internal="RADIO" as an additional signal.
+          const radioValue = (el.value === 'true') ? 'yes' : 'no';
+          const step = StepFactory.buildInteractionStep(el, 'click', radioValue, e.target);
+          if (step) {
+            step.element.radioValue = radioValue;
+            // Regenerate KB entry now that radioValue is available on the element,
+            // so the radio-specific template is used instead of the generic click template.
+            step._kb = StepFactory.generateKnowledgeBaseEntry(step);
+          }
+          return this._recordStep(step);
+        }
+
+        // Checkbox
         return this._recordStep(StepFactory.buildInteractionStep(el, 'click', el.checked ? 'checked' : 'unchecked', e.target));
       }
 
+      // ── Mousedown guard ─────────────────────────────────────────────────
+      // For ALL non-checkbox/radio elements, only process click events.
+      // This prevents duplicate step capture from mousedown + click firing
+      // on the same user action.
+      if (e.type === 'mousedown') return;
+
+      // ── Hardcoded icon overrides (bypass general label resolution) ──────
+      if (ElementInspector.isEllipsisIcon(el) || ElementInspector.isEllipsisIcon(e.target)) {
+        const step = {
+          timestamp: new Date().toISOString(),
+          action: 'click',
+          element: { type: 'button', tag: el.tagName?.toLowerCase() || 'span', label: 'three dot icon', dataIcon: 'ellipsis-h' },
+          identifiers: ElementInspector.getIdentifiers(el),
+          page: StepFactory.currentPageInfo(),
+        };
+        step._kb = {
+          name: 'click_three_dot_icon_veeva',
+          input: { action: 'click', label: 'three dot icon', macro: true },
+          output: 'Click on three dot icon.',
+        };
+        return this._recordStep(step);
+      }
+
+      if (ElementInspector.isBinocularsIcon(el) || ElementInspector.isBinocularsIcon(e.target)) {
+        const step = {
+          timestamp: new Date().toISOString(),
+          action: 'click',
+          element: { type: 'button', tag: el.tagName?.toLowerCase() || 'span', label: 'Binoculars icon' },
+          identifiers: ElementInspector.getIdentifiers(el),
+          page: StepFactory.currentPageInfo(),
+        };
+        step._kb = {
+          name: 'click_binoculars_icon_veeva',
+          input: { action: 'click', label: 'Binoculars icon', macro: true },
+          output: `Click on the Binoculars icon in the 'Choose document type' field.`,
+        };
+        return this._recordStep(step);
+      }
+
+      // ── Standard classification priority chain ──────────────────────────
       if (await this._handleTabCollectionMenuClick(e, el)) return;
       if (await this._handleNavbarClick(e, el)) return;
       if (await this._handleDropdownSelectionClick(e, el)) return;

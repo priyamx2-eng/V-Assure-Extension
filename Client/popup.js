@@ -229,7 +229,18 @@ function stepToKB(step) {
     const kbType = el.type
       ? ({ button: 'Button', link: 'Link', tab: 'Tab', 'menu-item': 'Menu Item', select: 'Dropdown', input: 'Input', textarea: 'TextArea', checkbox: 'Checkbox', radio: 'Radio Button' }[el.type] || el.type)
       : 'Element';
-    if (step.dropdownParent) {
+
+    // Hardcoded icon overrides
+    if (el.dataIcon === 'ellipsis-h' || el.label === 'three dot icon') {
+      output = 'Click on three dot icon.';
+    } else if (el.label === 'Binoculars icon' || (step.identifiers?.className && step.identifiers.className.includes('binoculars'))) {
+      output = `Click on the Binoculars icon in the 'Choose document type' field.`;
+    } else if (el.type === 'radio' && el.radioValue !== undefined) {
+      // Radio button: "Click on <label> <yes/no> radio button."
+      const radioLabel = el.label || 'option';
+      const yesNo = el.radioValue === 'yes' ? 'yes' : 'no';
+      output = `Click on ${radioLabel} ${yesNo} radio button.`;
+    } else if (step.dropdownParent) {
       output = `Click on ${label} ${kbType} under ${step.dropdownParent}.`;
     } else {
       output = `Click ${label} ${kbType}.`;
@@ -275,11 +286,11 @@ function stepToKB(step) {
     output = `Verify that the ${elementText} ${elementKind} is displayed.`;
   } else if (step.action === 'memory_store') {
     if (el.sourceDescription) {
-      // Template 1 (Store from UI): "Fetch the <source> value from the page by storing it with the key '<key>'."
-      output = `Fetch the ${el.sourceDescription} value from the page by storing it with the key '${el.label}'.`;
+      // Template 1 (Store from UI): "Fetch the <source> value from the page by storing it with the key '<key>'"
+      output = `Fetch the ${el.sourceDescription} value from the page by storing it with the key '${el.label}'`;
     } else {
       // Template 6 (API/popup store): "Store the <<value>> in the memory with the key <<key>>."
-      output = `Store the <<${el.inputValue}>> in the memory with the key <<${el.label}>>.`;
+      output = `Store the <<${el.inputValue}>> in the memory with the key <<${el.label}>>`;
     }
   } else if (step.action === 'memory_fetch') {
     // Template 2: "Fetch the '<key>' value from the memory."
@@ -287,7 +298,7 @@ function stepToKB(step) {
   } else if (step.action === 'date_generate') {
     // Date generation: KB output is stored verbatim in step._kb.output
     output = step._kb?.output ||
-      `Generate date by storing it with the Key "${el.label}".`;
+      `Generate date by storing it with the Key "${el.label}"`;
   } else if (step.action === 'upload') {
     // Rule 1: use <<varName>> placeholder — label holds the auto-slugged var name
     const varName = el.label || 'uploaded_file';
@@ -302,60 +313,85 @@ function stepToKB(step) {
 }
 
 /**
- * Rule 3 — Generate → Fetch → Enter splitting.
+ * Rule 3 & Main Search Box Macro
  *
  * Post-processes the flat KB entry array produced by allSteps.map(stepToKB).
- * Whenever a memory_store entry is immediately followed by an enter entry that
- * consumes the stored variable (value === `${varName}`), this function:
- *   1. Keeps the memory_store entry unchanged.
- *   2. Inserts a new memory_fetch entry after it.
- *   3. Rewrites the enter entry to "Enter the fetched value in the <field> Field."
- *
- * Field type is preserved from the original enter entry (TextArea vs Input).
- * Only `memory_store` triggers splitting — date_generate is left as-is.
+ * Whenever an `enter` step consumes a stored variable (value === `${varName}`):
+ *   1. Inserts a `memory_fetch` step before it (if one wasn't just inserted).
+ *   2. If the field is `search_main_box`, expands into a 4-step sequence (Fetch, Enter, Enter Key, Click Record).
+ *   3. Otherwise, rewrites the enter entry to "Enter the fetched value in the <field> Field."
  *
  * @param {Array<{name:string, input:Object, output:string}>} kbEntries
  * @returns {Array<{name:string, input:Object, output:string}>}
  */
 function injectFetchSteps(kbEntries) {
   const result = [];
+  let skipNextClick = false;
+
   for (let i = 0; i < kbEntries.length; i++) {
     const entry = kbEntries[i];
+
+    if (skipNextClick) {
+      if (entry.input?.action === 'click') {
+        skipNextClick = false;
+        continue; // Suppress the raw click on the search result
+      }
+      skipNextClick = false; // Reset if the next step wasn't a click
+    }
+
+    if (entry.input?.action === 'enter') {
+      const val = entry.input.value || '';
+      const varMatch = val.match(/^\$\{([^}]+)\}$/) || val.match(/^<<([^>]+)>>$/);
+
+      if (varMatch) {
+        const varName = varMatch[1];
+
+        // 1. Insert the fetch entry (unless we just added one for this exact variable)
+        const lastAdded = result[result.length - 1];
+        const alreadyFetched = lastAdded && lastAdded.input?.action === 'memory_fetch' && lastAdded.input?.label === varName;
+        if (!alreadyFetched) {
+          result.push({
+            name: `memory_fetch_${varName.toLowerCase().replace(/[^a-z0-9]/g, '_')}_veeva`,
+            input: { action: 'memory_fetch', label: varName },
+            output: `Fetch the '${varName}' value from the memory.`,
+          });
+        }
+
+        // 2. Rewrite the enter entry (and apply search macro if applicable)
+        if (entry.input.elementId === 'search_main_box') {
+          result.push({
+            name: entry.name,
+            input: { ...entry.input, value: `<<${varName}>>` },
+            output: `Enter the fetched value in the Main Search Box.`
+          });
+          result.push({
+            name: `click_enter_key_search_main_box_veeva`,
+            input: { action: 'click', label: 'Enter Key', elementId: 'search_main_box', macro: true },
+            output: `Click Enter Key in the Main Search Box.`
+          });
+          result.push({
+            name: `click_fetched_value_open_record_veeva`,
+            input: { action: 'click', label: 'fetched value', macro: true },
+            output: `Click on the fetched value to Open the Record.`
+          });
+          skipNextClick = true;
+        } else {
+          // Normal rewritten enter
+          const fieldLabel = entry.input?.label || 'field';
+          // Determine KB field type: TextArea for textarea, Input otherwise
+          const fieldTypeMatch = entry.output?.match(/\b(TextArea|Input|Field)\b/i);
+          const fieldType = fieldTypeMatch ? fieldTypeMatch[1] : 'Input';
+          result.push({
+            ...entry,
+            input: { ...entry.input, value: `<<${varName}>>` },
+            output: `Enter the fetched value in the ${fieldLabel} ${fieldType} Field.`
+          });
+        }
+        continue; // Skip pushing the original enter step
+      }
+    }
+
     result.push(entry);
-
-    // Only act on memory_store entries that have a varName (label field)
-    if (entry.input?.action !== 'memory_store') continue;
-    const varName = entry.input.label;
-    if (!varName) continue;
-
-    // Look ahead: is the very next entry an 'enter' that uses ${varName}?
-    const next = kbEntries[i + 1];
-    if (!next || next.input?.action !== 'enter') continue;
-
-    const varRef = `\${${varName}}`;
-    if (next.input?.value !== varRef) continue;
-
-    // ── 1. Insert the fetch entry ────────────────────────────────────────────
-    result.push({
-      name: `memory_fetch_${varName.toLowerCase().replace(/[^a-z0-9]/g, '_')}_veeva`,
-      input: { action: 'memory_fetch', label: varName },
-      output: `Fetch the '${varName}' value from the memory.`,
-    });
-
-    // ── 2. Rewrite the enter entry in-place ──────────────────────────────────
-    // Preserve field name and type from the original enter entry.
-    const fieldLabel = next.input?.label || 'field';
-    // Determine KB field type: TextArea for textarea, Input otherwise
-    // (the original output sentence already contains the type word — extract it).
-    const fieldTypeMatch = next.output?.match(/\b(TextArea|Input|Field)\b/i);
-    const fieldType = fieldTypeMatch ? fieldTypeMatch[1] : 'Input';
-    const rewrittenEnter = {
-      ...next,
-      input: { ...next.input, value: `<<${varName}>>` },
-      output: `Enter the fetched value in the ${fieldLabel} ${fieldType} Field.`,
-    };
-    result.push(rewrittenEnter);
-    i++; // Skip the original enter entry — we've already added the rewritten one
   }
   return result;
 }
@@ -477,7 +513,8 @@ function download(filename, text) {
 }
 
 // Generate Prompts — Backend Integration
-const DEFAULT_BACKEND = 'http://172.27.222.7:8000';
+// const DEFAULT_BACKEND = 'http://172.27.222.7:8000';
+const DEFAULT_BACKEND = 'http://127.0.0.1:8000';
 const BACKEND_URL_STORAGE_KEY = 'backendUrl';
 let generatedSessionId = null;
 let generatedSteps = [];
