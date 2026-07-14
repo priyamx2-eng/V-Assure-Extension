@@ -264,6 +264,38 @@ async def safe_acompletion(
 # Sanitization
 # ─────────────────────────────────────────────────────────────
 
+
+def sanitize_llm_output(
+    raw_text: str,
+) -> Optional[str]:
+    """Sanitize LLM output with multi-line rejection.
+
+    If the raw LLM response contains more than 2 non-empty lines it is
+    treated as an explanatory/verbose response and rejected (returns None)
+    so the caller can fall back to template/deterministic output.
+
+    Returns the sanitized single sentence, or None on rejection.
+    """
+    if not raw_text:
+        return None
+
+    non_empty_lines = [
+        line.strip()
+        for line in raw_text.split("\n")
+        if line.strip()
+    ]
+
+    if len(non_empty_lines) > 2:
+        logger.warning(
+            "[LLM-REJECT] Multi-line LLM output (%d lines) — falling back | first_line=%r",
+            len(non_empty_lines),
+            non_empty_lines[0][:80] if non_empty_lines else "",
+        )
+        return None
+
+    sanitized = sanitize_output(raw_text)
+    return sanitized if sanitized else None
+
 def sanitize_output(
     text: str,
 ) -> str:
@@ -648,8 +680,9 @@ def try_template_generation(
 
         # ── T3: Upload ──────────────────────────────────────────────────────
         if action == "upload":
-            section = getattr(inp, "dropdownParent", None) or getattr(inp, "context", "Upload Files")
-            return f"Upload '{value}' to the {section} section."
+            file_path = getattr(inp, "filename", None) or value
+            section = getattr(inp, "dropdownParent", None) or getattr(inp, "section", None) or getattr(inp, "context", "Upload Files")
+            return f"Upload '{file_path}' to the {section} section."
 
         # ── T10: Clear ──────────────────────────────────────────────────────
         if action == "clear":
@@ -728,9 +761,6 @@ def try_template_generation(
             if el_type:
                 return f"Click {label} {el_type}".strip()
             return f"Click {label}"
-            template = get_dynamic_template(action="click", template_key="button_click")
-            if template:
-                return template.format(label=label)
 
     except Exception:
         logger.exception("Dynamic template generation failed")
@@ -756,13 +786,35 @@ async def generate_single_step(
     api_base: Optional[str] = None,
     temperature: float = 0.12,
     previous_steps: Optional[List[str]] = None,
+    generation_mode: str = "llm",
 ) -> StepResult:
 
     previous_steps = previous_steps or []
     inp = entry.input
     action_lower = inp.action.lower()
 
-    # ── Deterministic fast-paths (no LLM needed) ───────────────────────────
+    # ── Priority 1: Client-authoritative output (highest priority) ──────
+    # When the client/scrapper has pre-computed the exact output string
+    # (e.g. dropdown labels resolved via the decision tree, radio button
+    # labels, binoculars/three-dot icon clicks, Main Search Box sequences)
+    # pass it through byte-for-byte — no sanitization, no LLM.
+    if is_client_authoritative(entry):
+        logger.info(
+            "[CLIENT] Passing through client-authoritative output | label=%r | source=%r macro=%r",
+            inp.label,
+            getattr(inp, "source", None),
+            getattr(inp, "macro", None),
+        )
+        return StepResult(
+            step=1, name=entry.name, original_output=entry.output,
+            enhanced_output=entry.output,  # byte-for-byte, NO sanitize
+            action=inp.action, label=inp.label, value=inp.value,
+            userStep=inp.userStep, rag_context_used=[], confidence=1.0,
+            validation_reason="client_authoritative",
+            generated_by="client",
+        )
+
+    # ── Priority 2: Deterministic fast-paths (no LLM needed) ───────────
 
     # Context-based fast paths (navbar / tab collection menu)
     _CONTEXT_FORMATS = {
@@ -783,6 +835,7 @@ async def generate_single_step(
             label=inp.label, value=inp.value, userStep=inp.userStep,
             rag_context_used=[], confidence=1.0,
             validation_reason=f"{_ctx}_fast_path",
+            generated_by="fast_path",
         )
 
     # Action-based fast paths — these actions ALWAYS use a fixed template;
@@ -802,11 +855,12 @@ async def generate_single_step(
             label=inp.label, value=inp.value, userStep=inp.userStep,
             rag_context_used=[], confidence=1.0,
             validation_reason=f"{action_lower}_fast_path",
+            generated_by="fast_path",
         )
 
     # Memory fetch: always deterministic from the key name
     if action_lower == "memory_fetch":
-        fast_output = sanitize_output(f"Fetch the '{inp.label}' value from the memory")
+        fast_output = f"Fetch the '{inp.label}' value from the memory"
         logger.info("[FAST-PATH] memory_fetch | label=%r | output=%r", inp.label, fast_output)
         return StepResult(
             step=1, name=entry.name, original_output=entry.output,
@@ -814,60 +868,91 @@ async def generate_single_step(
             label=inp.label, value=inp.value, userStep=inp.userStep,
             rag_context_used=[], confidence=1.0,
             validation_reason="memory_fetch_fast_path",
+            generated_by="fast_path",
         )
 
     # Memory store: the client already produced the correct sentence — trust it
     if action_lower == "memory_store" and entry.output:
-        fast_output = sanitize_output(entry.output)
-        logger.info("[FAST-PATH] memory_store | label=%r | output=%r", inp.label, fast_output)
+        logger.info("[FAST-PATH] memory_store | label=%r | output=%r", inp.label, entry.output)
         return StepResult(
             step=1, name=entry.name, original_output=entry.output,
-            enhanced_output=fast_output, action=inp.action,
-            label=inp.label, value=inp.value, userStep=inp.userStep,
-            rag_context_used=[], confidence=1.0,
+            enhanced_output=entry.output,  # byte-for-byte, NO sanitize
+            action=inp.action, label=inp.label, value=inp.value,
+            userStep=inp.userStep, rag_context_used=[], confidence=1.0,
             validation_reason="memory_store_fast_path",
+            generated_by="fast_path",
         )
 
     # Validation/verify steps: trust the client-produced sentence verbatim
     if action_lower in ("validation", "customevalidation", "elementpresence") and entry.output:
-        fast_output = sanitize_output(entry.output)
-        logger.info("[FAST-PATH] validation | label=%r | output=%r", inp.label, fast_output)
+        logger.info("[FAST-PATH] validation | label=%r | output=%r", inp.label, entry.output)
         return StepResult(
             step=1, name=entry.name, original_output=entry.output,
-            enhanced_output=fast_output, action=inp.action,
-            label=inp.label, value=inp.value, userStep=inp.userStep,
-            rag_context_used=[], confidence=1.0,
+            enhanced_output=entry.output,  # byte-for-byte, NO sanitize
+            action=inp.action, label=inp.label, value=inp.value,
+            userStep=inp.userStep, rag_context_used=[], confidence=1.0,
             validation_reason="validation_fast_path",
+            generated_by="fast_path",
         )
 
-    # ── Template generation (deterministic, no LLM) ────────────────────────
+    # ── Priority 3: Template generation (deterministic, no LLM) ────────
     template_result = try_template_generation(entry)
 
     if template_result:
+        # Trust the deterministic template matcher — it only returns when
+        # it has an exact match.  Run validation for logging/metadata only;
+        # accept the result regardless of score to avoid unnecessary LLM calls.
         cleaned_template = sanitize_output(template_result)
-        is_valid, t_score, t_reason = validate_output(
+        _is_valid, t_score, t_reason = validate_output(
             text=cleaned_template,
             action=inp.action,
             label=inp.label,
             value=inp.value or inp.selectedText or "",
         )
 
-        if t_score >= _template_confidence:
-            return StepResult(
-                step=1,
-                name=entry.name,
-                original_output=entry.output,
-                enhanced_output=cleaned_template,
-                action=inp.action,
-                label=inp.label,
-                value=inp.value,
-                userStep=inp.userStep,
-                rag_context_used=[],
-                confidence=round(t_score, 3),
-                validation_reason=f"template_fast_path | {t_reason}",
-            )
+        logger.info(
+            "[TEMPLATE] Accepted template result | label=%r | score=%.3f | output=%r",
+            inp.label, t_score, cleaned_template[:80],
+        )
+        return StepResult(
+            step=1,
+            name=entry.name,
+            original_output=entry.output,
+            enhanced_output=cleaned_template,
+            action=inp.action,
+            label=inp.label,
+            value=inp.value,
+            userStep=inp.userStep,
+            rag_context_used=[],
+            confidence=round(max(t_score, 0.80), 3),  # floor at 0.80 for trusted templates
+            validation_reason=f"template | {t_reason}",
+            generated_by="template",
+        )
 
-    # ── Full LLM generation path ────────────────────────────────────────
+    # ── Priority 4: Full LLM generation path ────────────────────────────
+    # When generation_mode == "no_llm", skip the LLM entirely and return
+    # the best deterministic result available (entry.output fallback).
+    if generation_mode == "no_llm":
+        fallback_output = entry.output or f"{inp.action.capitalize()} {inp.label}"
+        logger.info(
+            "[NO-LLM] Skipping LLM (generation_mode=no_llm) | label=%r | fallback=%r",
+            inp.label, fallback_output[:80],
+        )
+        return StepResult(
+            step=1,
+            name=entry.name,
+            original_output=entry.output,
+            enhanced_output=fallback_output,
+            action=inp.action,
+            label=inp.label,
+            value=inp.value,
+            userStep=inp.userStep,
+            rag_context_used=[],
+            confidence=0.5,
+            validation_reason="no_llm_fallback",
+            generated_by="template",  # best-effort deterministic
+        )
+
     logger.debug(
         "[RAG] Pre-retrieval | action=%r label=%r value=%r",
         inp.action,
@@ -900,9 +985,6 @@ async def generate_single_step(
 
     candidate_outputs = []
 
-    if template_result:
-        candidate_outputs.append(template_result)
-
     prompt = build_enhanced_prompt(
         entry=entry,
         rag_examples=rag_examples,
@@ -927,7 +1009,15 @@ async def generate_single_step(
             content = response.choices[0].message.content
 
             if content:
-                candidate_outputs.extend(extract_candidate_lines(content))
+                # Apply multi-line rejection: if the LLM returned verbose
+                # output (explanations, markdown, etc.) reject it entirely.
+                cleaned_llm = sanitize_llm_output(content)
+                if cleaned_llm:
+                    candidate_outputs.append(cleaned_llm)
+                else:
+                    # sanitize_llm_output rejected it — try extracting
+                    # individual candidate lines as a last resort.
+                    candidate_outputs.extend(extract_candidate_lines(content))
 
         except Exception:
             logger.exception("Generation failed")
@@ -970,6 +1060,7 @@ async def generate_single_step(
         rag_context_used=rag_examples,
         confidence=round(best_score, 3),
         validation_reason=best_reason,
+        generated_by="llm",
     )
 
 
@@ -986,6 +1077,7 @@ async def run_batch_enhanced(
     api_base: Optional[str] = None,
     temperature: float = 0.12,
     use_multi_candidate: bool = True,
+    generation_mode: str = "llm",
 ) -> List[StepResult]:
 
     max_parallel = _generation_config.get("max_parallel_generations", 5)
@@ -1002,6 +1094,7 @@ async def run_batch_enhanced(
                 api_base=api_base,
                 temperature=temperature,
                 previous_steps=[],  # parallel steps can't have sequential context
+                generation_mode=generation_mode,
             )
             result.step = index + 1
             return result
@@ -1026,6 +1119,7 @@ async def run_streaming_enhanced(
     provider: str,
     api_base: Optional[str] = None,
     temperature: float = 0.12,
+    generation_mode: str = "llm",
 ) -> AsyncIterator[str]:
 
     previous_steps: List[
@@ -1046,6 +1140,7 @@ async def run_streaming_enhanced(
                 api_base=api_base,
                 temperature=temperature,
                 previous_steps=previous_steps,
+                generation_mode=generation_mode,
             )
         )
 
@@ -1063,6 +1158,9 @@ async def run_streaming_enhanced(
             ),
             "confidence": (
                 result.confidence
+            ),
+            "generated_by": (
+                result.generated_by
             ),
         }
 

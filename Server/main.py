@@ -21,6 +21,7 @@ from pydantic import BaseModel
 
 from config.config_loader import get_config, reload_config
 from generator import (
+    dedupe_entries,
     run_batch_enhanced,
     run_streaming_enhanced,
     sanitize_output,
@@ -475,14 +476,18 @@ async def generate(req: GenerateRequest):
         else EnhancedRAGEngine()
     )
 
+    # Deduplicate entries (spec §4) — explicit pass before generation
+    deduped_entries = dedupe_entries(req.entries)
+
     logger.info(
-        "GENERATION REQUEST | Steps=%s | Provider=%s | Model=%s | Temperature=%s | UseRAG=%s",
-        len(req.entries), req.provider, req.model, req.temperature, req.use_rag,
+        "GENERATION REQUEST | Steps=%s (deduped=%s) | Provider=%s | Model=%s | Temperature=%s | UseRAG=%s | Mode=%s",
+        len(req.entries), len(deduped_entries), req.provider, req.model,
+        req.temperature, req.use_rag, req.generation_mode,
     )
 
     try:
         step_results = await run_batch_enhanced(
-            entries=req.entries,
+            entries=deduped_entries,
             rag=session_rag,
             api_key=api_key,
             model=req.model,
@@ -490,6 +495,7 @@ async def generate(req: GenerateRequest):
             api_base=api_base,
             temperature=req.temperature,
             use_multi_candidate=True,
+            generation_mode=req.generation_mode,
         )
     except Exception:
         logger.exception("Batch generation failed")
@@ -537,15 +543,19 @@ async def generate_stream(req: GenerateRequest):
         else EnhancedRAGEngine()
     )
 
+    # Deduplicate entries (spec §4)
+    deduped_entries = dedupe_entries(req.entries)
+
     return StreamingResponse(
         run_streaming_enhanced(
-            entries=req.entries,
+            entries=deduped_entries,
             rag=session_rag,
             api_key=api_key,
             model=req.model,
             provider=req.provider,
             api_base=api_base,
             temperature=req.temperature,
+            generation_mode=req.generation_mode,
         ),
         media_type="text/event-stream",
         headers={
