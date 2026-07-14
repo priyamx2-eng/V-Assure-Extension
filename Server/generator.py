@@ -68,6 +68,66 @@ def get_generation_config() -> Dict:
 def get_prompt_config() -> Dict:
     return config.get("prompt", {})
 
+def is_client_authoritative(entry: KBEntry) -> bool:
+    """Return True when the client has marked this entry's output as authoritative.
+
+    An entry is client-authoritative when it carries a non-empty ``output`` AND
+    either:
+      - ``input.source == 'client'`` (explicit marker), or
+      - ``input.macro`` is truthy (macro/composite steps whose exact wording
+        was pre-computed by the scrapper, e.g. binoculars / three-dot icon /
+        Main Search Box sequences).
+
+    When True, the backend MUST return ``entry.output`` byte-for-byte.
+    """
+    if not entry.output or not entry.output.strip():
+        return False
+    inp = entry.input
+    source = (getattr(inp, "source", None) or "").strip().lower()
+    if source == "client":
+        return True
+    if getattr(inp, "macro", False):
+        return True
+    return False
+
+
+def _fingerprint_entry(entry: KBEntry) -> tuple:
+    """Build a dedup fingerprint for a KBEntry.
+
+    Uses (action, label, value, identifier) so a double-fired frontend event
+    that produces two identical KBEntry objects collapses to one StepResult.
+    ``timestamp-proximity`` is approximated by ignoring the timestamp entirely
+    (identical action+label+value+identifier back-to-back is treated as a dup).
+    """
+    inp = entry.input
+    return (
+        (inp.action or "").strip().lower(),
+        (inp.label or "").strip().lower(),
+        (inp.value or inp.selectedText or "").strip().lower(),
+        (getattr(inp, "elementId", None) or getattr(inp, "ariaLabel", None) or "").strip().lower(),
+        (entry.output or "").strip(),
+    )
+
+
+def dedupe_entries(entries: List[KBEntry]) -> List[KBEntry]:
+    """Remove consecutive/duplicate KBEntry objects from a single request.
+
+    A duplicate is any entry whose fingerprint has already been seen. This is
+    an explicit pass (see spec §4) run once at the top of the batch pipeline
+    rather than scattered per-branch.
+    """
+    seen = set()
+    result: List[KBEntry] = []
+    for entry in entries:
+        fp = _fingerprint_entry(entry)
+        if fp in seen:
+            logger.info("[DEDUP] Dropping duplicate entry | fp=%r", fp)
+            continue
+        seen.add(fp)
+        result.append(entry)
+    return result
+
+
 def get_dynamic_template(
     action: str,
     template_key: str,

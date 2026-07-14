@@ -68,6 +68,40 @@ class KBInput(AppBaseModel):
         description="Element context hint (e.g. 'navbar') passed from the extension",
     )
 
+    source: Optional[str] = Field(
+        default=None,
+        description=(
+            "Origin/authority marker for this entry. When set to 'client' "
+            "the accompanying KBEntry.output is treated as client-authoritative "
+            "and passed through unmodified (byte-for-byte)."
+        ),
+    )
+
+    macro: Optional[bool] = Field(
+        default=None,
+        description="Client marks this as a macro/composite step whose output must be trusted verbatim",
+    )
+
+    dropdownKind: Optional[str] = Field(
+        default=None,
+        description="Dropdown classification hint from the client (vault, listbox, navbar, etc.)",
+    )
+
+    tag: Optional[str] = Field(
+        default=None,
+        description="Underlying DOM tag (e.g. textarea) for field-type resolution",
+    )
+
+    filename: Optional[str] = Field(
+        default=None,
+        description="Uploaded file path (used by upload action)",
+    )
+
+    section: Optional[str] = Field(
+        default=None,
+        description="Section/context label (e.g. upload section)",
+    )
+
     @field_validator(
         "action",
         "label",
@@ -91,6 +125,11 @@ class KBInput(AppBaseModel):
         "dropdownLabel",
         "userStep",
         "context",
+        "source",
+        "dropdownKind",
+        "tag",
+        "filename",
+        "section",
         mode="before",
     )
     @classmethod
@@ -194,6 +233,14 @@ class StepResult(AppBaseModel):
         description="Validation explanation",
     )
 
+    generated_by: Optional[str] = Field(
+        default=None,
+        description=(
+            "Which stage of the pipeline produced this output: "
+            "'client' | 'fast_path' | 'template' | 'llm'."
+        ),
+    )
+
 
 class GenerateRequest(AppBaseModel):
     entries: List[KBEntry] = Field(
@@ -255,6 +302,28 @@ class GenerateRequest(AppBaseModel):
         default=False,
         description="Enable streaming generation",
     )
+
+    generation_mode: str = Field(
+        default="llm",
+        description=(
+            "Generation mode: 'llm' (full pipeline incl. RAG+LLM fallback) "
+            "or 'no_llm' (client-output -> fast-path -> template only, never calls the LLM)."
+        ),
+    )
+
+    @field_validator(
+        "generation_mode",
+        mode="before",
+    )
+    @classmethod
+    def normalize_generation_mode(
+        cls,
+        value: Any,
+    ) -> Any:
+        if isinstance(value, str):
+            v = value.strip().lower()
+            return v if v in ("llm", "no_llm") else "llm"
+        return "llm"
 
     @field_validator(
         "provider",
